@@ -1,8 +1,9 @@
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
-import { UserRole } from '@prisma/client';
-import type { AuthUser } from '@ruchiloka/shared';
+import { StaffStatus, UserRole } from '@prisma/client';
+import type { AuthUser, StaffAccessProfileDto } from '@ruchiloka/shared';
 import { prisma } from '../../lib/prisma';
+import { runWithSystemRls } from '../../lib/rlsContext';
 import { getConfig } from '../../config/env';
 import { HttpError } from '../../lib/errors';
 import {
@@ -11,7 +12,9 @@ import {
   signHmacPayload,
   verifyHmacPayload,
 } from '../../lib/crypto';
-import { dispatchVerificationEmail } from '../email/email.service';
+import { loadStaffAccessForUser } from '../../middleware/auth';
+import { recordAuditLog } from '../audit/audit.service';
+import { dispatchAdminPasswordResetEmail, dispatchVerificationEmail } from '../email/email.service';
 
 export function toAuthUserDto(user: {
   id: string;
@@ -22,6 +25,7 @@ export function toAuthUserDto(user: {
   avatarUrl: string | null;
   emailVerified: boolean;
   createdAt: Date;
+  staff?: StaffAccessProfileDto | null;
 }): AuthUser {
   return {
     id: user.id,
@@ -32,6 +36,7 @@ export function toAuthUserDto(user: {
     avatarUrl: user.avatarUrl,
     emailVerified: user.emailVerified,
     createdAt: user.createdAt.toISOString(),
+    staff: user.staff ?? null,
   };
 }
 
@@ -119,10 +124,17 @@ export async function registerWithEmail(params: {
   };
 }
 
-export async function loginWithEmail(params: { email: string; password: string }) {
+export async function loginWithEmail(params: {
+  email: string;
+  password: string;
+  requireStaffAccess?: boolean;
+}) {
   const user = await prisma.user.findUnique({ where: { email: params.email } });
   if (!user) {
     throw new HttpError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+  }
+  if (user.isActive === false) {
+    throw new HttpError(403, 'This account has been deactivated.', 'ACCOUNT_DISABLED');
   }
   if (!user.passwordHash) {
     throw new HttpError(
@@ -135,7 +147,143 @@ export async function loginWithEmail(params: { email: string; password: string }
   if (!ok) {
     throw new HttpError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
   }
-  return toAuthUserDto(user);
+
+  const { staff, staffStatus } = await loadStaffAccessForUser({ id: user.id, role: user.role });
+
+  if (params.requireStaffAccess) {
+    if (staffStatus === StaffStatus.SUSPENDED) {
+      throw new HttpError(
+        403,
+        'Your staff account has been suspended. Please contact the café owner.',
+        'ACCOUNT_SUSPENDED'
+      );
+    }
+    if (staffStatus === StaffStatus.REVOKED) {
+      throw new HttpError(
+        403,
+        'Your staff portal access has been revoked.',
+        'ACCESS_REVOKED'
+      );
+    }
+    if (!staff || staff.status !== 'ACTIVE') {
+      throw new HttpError(
+        403,
+        'This portal is restricted to invited Ruchiloka Café team members.',
+        'STAFF_ACCESS_REQUIRED'
+      );
+    }
+  }
+
+  const now = new Date();
+  await prisma.user
+    .update({ where: { id: user.id }, data: { lastLoginAt: now } })
+    .catch(() => undefined);
+
+  if (staff && !staff.staffMemberId.startsWith('legacy-admin-')) {
+    await runWithSystemRls(async (tx) => {
+      if (tx.staffMember && typeof tx.staffMember.update === 'function') {
+        await tx.staffMember
+          .update({ where: { id: staff.staffMemberId }, data: { lastLoginAt: now } })
+          .catch(() => undefined);
+      }
+    }).catch(() => undefined);
+  }
+
+  return toAuthUserDto({ ...user, staff });
+}
+
+export async function requestStaffPasswordReset(params: { email: string; ipAddress?: string }) {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (!user || user.isActive === false) {
+    return { requested: true, emailSent: false };
+  }
+
+  const { staff } = await loadStaffAccessForUser({ id: user.id, role: user.role });
+  if (!staff || staff.status !== 'ACTIVE') {
+    return { requested: true, emailSent: false };
+  }
+
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = sha256Hex(rawToken);
+  const expiresMinutes = 45;
+  const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: expiresAt,
+    },
+  });
+
+  const emailRes = await dispatchAdminPasswordResetEmail({
+    name: user.name,
+    email: user.email,
+    rawToken,
+    expiresMinutes,
+  });
+
+  await recordAuditLog({
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'ADMIN_PASSWORD_RESET_REQUESTED',
+    entityType: 'User',
+    entityId: user.id,
+    metadata: { emailStatus: emailRes.status },
+    ipAddress: params.ipAddress,
+  });
+
+  return { requested: true, emailSent: emailRes.status === 'SENT' };
+}
+
+export async function completeStaffPasswordReset(params: {
+  token: string;
+  password: string;
+  ipAddress?: string;
+}) {
+  const tokenHash = sha256Hex(params.token);
+  const user = await prisma.user.findFirst({
+    where: {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: { gt: new Date() },
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw new HttpError(
+      400,
+      'This password reset link is invalid or has expired. Please request a new one.',
+      'INVALID_RESET_TOKEN'
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(params.password, 12);
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        passwordResetTokenHash: null,
+        passwordResetExpiresAt: null,
+        emailVerified: true,
+      },
+    });
+    // Revoke all active sessions after password change
+    await tx.session.deleteMany({ where: { userId: user.id } });
+  });
+
+  await recordAuditLog({
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'ADMIN_PASSWORD_RESET_COMPLETED',
+    entityType: 'User',
+    entityId: user.id,
+    ipAddress: params.ipAddress,
+  });
+
+  return { reset: true };
 }
 
 export async function verifyEmailToken(rawToken: string): Promise<boolean> {
@@ -337,8 +485,14 @@ export async function handleGoogleOAuthCallback(params: {
     return created;
   });
 
+  if (user.isActive === false) {
+    throw new HttpError(403, 'Your account has been deactivated.', 'ACCOUNT_DISABLED');
+  }
+
+  const { staff } = await loadStaffAccessForUser({ id: user.id, role: user.role });
+
   return {
-    user: toAuthUserDto(user),
+    user: toAuthUserDto({ ...user, staff }),
     nextPath: sanitizeInternalNextPath(verifiedState.next),
   };
 }

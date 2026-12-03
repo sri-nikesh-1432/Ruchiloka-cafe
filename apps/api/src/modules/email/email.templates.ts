@@ -228,3 +228,54 @@ export function buildContactEnquiryEmail(params: {
     }),
   };
 }
+
+export function buildStaffInvitationEmail(params: {
+  fullName: string;
+  roleName: string;
+  department?: string | null;
+  invitedByName: string;
+  acceptUrl: string;
+  expiresInHours: number;
+}) {
+  return {
+    subject: `Team Invitation: Join Ruchiloka Café as ${params.roleName}`,
+    html: wrapBrandedLayout({
+      preheader: `${params.invitedByName} invited you to join the Ruchiloka Café operations portal.`,
+      statusBadge: 'Staff Onboarding Invitation',
+      heading: `Namaste ${params.fullName},`,
+      bodyHtml: `<p><strong>${escapeHtml(params.invitedByName)}</strong> has invited you to join the <strong>Ruchiloka Café</strong> back-of-house management team.</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0;background-color:#FAF6F0;border:1px solid #DECFC0;border-radius:12px;padding:16px;font-family:Arial,sans-serif;font-size:14px;">
+          <tr><td style="padding:4px 0;color:#755746;">Assigned Role</td><td style="padding:4px 0;text-align:right;font-weight:700;color:#24160E;">${escapeHtml(params.roleName)}</td></tr>
+          ${
+            params.department
+              ? `<tr><td style="padding:4px 0;color:#755746;">Department</td><td style="padding:4px 0;text-align:right;color:#24160E;">${escapeHtml(params.department)}</td></tr>`
+              : ''
+          }
+          <tr><td style="padding:4px 0;color:#755746;">Invitation Valid For</td><td style="padding:4px 0;text-align:right;color:#24160E;">${params.expiresInHours} hours</td></tr>
+        </table>
+        <p style="font-size:13px;color:#755746;">Click the button below to activate your staff account, set a secure password, and access your authorized Ruchiloka modules.</p>`,
+      ctaLabel: 'Accept Invitation & Activate Account',
+      ctaUrl: params.acceptUrl,
+    }),
+  };
+}
+
+export function buildAdminPasswordResetEmail(params: {
+  name: string;
+  resetUrl: string;
+  expiresMinutes: number;
+}) {
+  return {
+    subject: 'Password Reset Request — Ruchiloka Café Staff Portal',
+    html: wrapBrandedLayout({
+      preheader: 'Reset your password for Ruchiloka Café staff dashboard.',
+      statusBadge: 'Security Notice',
+      heading: 'Reset Your Password',
+      bodyHtml: `<p>Namaste ${escapeHtml(params.name)},</p>
+        <p>We received a request to reset the password for your Ruchiloka Café team account. This secure link remains active for <strong>${params.expiresMinutes} minutes</strong>.</p>
+        <p style="font-size:13px;color:#755746;">If you did not request this password reset, please ignore this email or inform the café owner immediately.</p>`,
+      ctaLabel: 'Reset Password',
+      ctaUrl: params.resetUrl,
+    }),
+  };
+}

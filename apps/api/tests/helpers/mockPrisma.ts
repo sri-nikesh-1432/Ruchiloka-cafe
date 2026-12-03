@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 export function createMockPrisma() {
   const prismaMock = {
     $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]),
+    $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
     $disconnect: vi.fn().mockResolvedValue(undefined),
     user: {
@@ -105,6 +106,109 @@ export function createMockPrisma() {
       delete: vi.fn(),
       upsert: vi.fn(),
       count: vi.fn().mockResolvedValue(0),
+    },
+    role: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    permission: {
+      findMany: vi.fn().mockResolvedValue([]),
+      upsert: vi.fn(),
+    },
+    rolePermission: {
+      createMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    staffMember: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      findUniqueOrThrow: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      upsert: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    staffPermissionOverride: {
+      createMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    staffInvitation: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    inventoryCategory: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      upsert: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    inventoryUnit: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      upsert: vi.fn(),
+    },
+    inventorySupplier: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    inventoryProduct: {
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    inventoryBatch: {
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+    },
+    inventoryPurchase: {
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    inventoryUpload: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    inventoryUploadRow: {
+      update: vi.fn(),
+    },
+    inventoryStockMovement: {
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    inventoryAlert: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    inventorySetting: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi.fn(),
     },
   };
 

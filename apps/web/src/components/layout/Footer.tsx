@@ -41,10 +41,10 @@ export function Footer() {
               <div className="flex items-center gap-2.5">
                 <Phone className="h-4 w-4 shrink-0 text-cognac-light" />
                 <a
-                  href={`tel:${publicSettings.cafePhone.replace(/\s+/g, '')}`}
+                  href={`tel:${(publicSettings.cafePhone || BUSINESS_INFO.phone).replace(/\s+/g, '')}`}
                   className="hover:text-white transition-colors"
                 >
-                  {publicSettings.cafePhone}
+                  {publicSettings.cafePhone || BUSINESS_INFO.phone}
                 </a>
               </div>
               <div className="flex items-center gap-2.5">

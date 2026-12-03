@@ -3,3 +3,7 @@ export * from './ist';
 export * from './schemas';
 export * from './types';
 export * from './authenticContent';
+export * from './rbac';
+export * from './inventory';
+export * from './inventorySchemas';
+export * from './inventoryTypes';

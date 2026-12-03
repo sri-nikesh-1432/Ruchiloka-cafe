@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const UserRoleSchema = z.enum(['CUSTOMER', 'ADMIN']);
+export const UserRoleSchema = z.enum(['CUSTOMER', 'STAFF', 'ADMIN']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
 export const ReservationStatusSchema = z.enum([

@@ -7,6 +7,7 @@ import {
 } from './schemas';
 import { MenuCategorySlug, OperatingWindow } from './business';
 import { GalleryCategorySlug } from './authenticContent';
+import type { StaffAccessProfileDto } from './inventoryTypes';
 
 export interface AuthUser {
   id: string;
@@ -17,6 +18,7 @@ export interface AuthUser {
   avatarUrl: string | null;
   emailVerified: boolean;
   createdAt: string;
+  staff?: StaffAccessProfileDto | null;
 }
 
 export interface MenuCategoryDto {

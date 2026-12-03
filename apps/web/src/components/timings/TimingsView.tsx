@@ -92,15 +92,18 @@ const SIMULATION_PRESETS = [
   { label: 'Late Night Closed (11:45 PM)', hour: 23, minute: 45 },
 ];
 
+const STATIC_SSR_BASELINE = new Date('2026-01-01T06:00:00.000Z');
+
 export function TimingsView({ initialWindows = DEFAULT_OPERATING_WINDOWS }: TimingsViewProps) {
   const prefersReduced = useReducedMotion();
   const [simulatedDate, setSimulatedDate] = useState<Date | null>(null);
-  const [now, setNow] = useState<Date>(new Date());
+  const [now, setNow] = useState<Date>(STATIC_SSR_BASELINE);
   const [showSimulator, setShowSimulator] = useState(false);
 
   // Live timer tick every second when not simulated
   useEffect(() => {
     if (simulatedDate) return;
+    setNow(new Date());
     const interval = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(interval);
   }, [simulatedDate]);

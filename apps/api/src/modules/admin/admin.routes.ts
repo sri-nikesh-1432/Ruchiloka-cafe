@@ -10,7 +10,11 @@ import {
   ReservationStatusSchema,
 } from '@ruchiloka/shared';
 import { asyncHandler, HttpError } from '../../lib/errors';
-import { requireAdmin } from '../../middleware/auth';
+import {
+  requireAnyPermission,
+  requirePermission,
+  requireStaffAuth,
+} from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
 import { storeUploadedImage } from '../../lib/uploads';
 import { recordAuditLog } from '../audit/audit.service';
@@ -42,7 +46,7 @@ import {
 
 export const adminRouter = Router();
 
-adminRouter.use(requireAdmin);
+adminRouter.use(requireStaffAuth);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -110,6 +114,7 @@ adminRouter.get(
 
 adminRouter.get(
   '/reservations',
+  requirePermission('cafe.reservations.manage'),
   asyncHandler(async (req, res) => {
     const list = await listAdminReservations({
       date: typeof req.query.date === 'string' ? req.query.date : undefined,
@@ -122,6 +127,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/reservations/:id',
+  requirePermission('cafe.reservations.manage'),
   validateBody(AdminUpdateReservationSchema),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
@@ -142,6 +148,7 @@ adminRouter.patch(
 
 adminRouter.get(
   '/menu',
+  requirePermission('cafe.menu.manage'),
   asyncHandler(async (_req, res) => {
     const items = await listAllAdminMenuItems();
     res.json({ success: true, data: items });
@@ -150,6 +157,7 @@ adminRouter.get(
 
 adminRouter.post(
   '/menu',
+  requirePermission('cafe.menu.manage'),
   validateBody(AdminMenuItemSchema),
   asyncHandler(async (req, res) => {
     const created = await createAdminMenuItem({
@@ -163,6 +171,7 @@ adminRouter.post(
 
 adminRouter.patch(
   '/menu/:id',
+  requirePermission('cafe.menu.manage'),
   validateBody(AdminUpdateMenuItemSchema),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
@@ -182,6 +191,7 @@ adminRouter.patch(
 
 adminRouter.delete(
   '/menu/:id',
+  requirePermission('cafe.menu.manage'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     if (!z.string().uuid().safeParse(id).success) {
@@ -199,6 +209,7 @@ adminRouter.delete(
 
 adminRouter.post(
   '/menu/upload-image',
+  requirePermission('cafe.menu.manage'),
   upload.single('image'),
   asyncHandler(async (req, res) => {
     if (!req.file) {
@@ -216,6 +227,7 @@ adminRouter.post(
 
 adminRouter.get(
   '/customers',
+  requireAnyPermission('cafe.reservations.manage', 'staff.view'),
   asyncHandler(async (req, res) => {
     const customers = await listAdminCustomers(
       typeof req.query.search === 'string' ? req.query.search : undefined
@@ -226,6 +238,7 @@ adminRouter.get(
 
 adminRouter.get(
   '/settings',
+  requirePermission('settings.view'),
   asyncHandler(async (_req, res) => {
     const settings = await getAdminSettings();
     res.json({ success: true, data: settings });
@@ -234,6 +247,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/settings',
+  requirePermission('settings.manage'),
   validateBody(AdminSettingsSchema),
   asyncHandler(async (req, res) => {
     const updated = await updateAdminSettings({
@@ -247,6 +261,7 @@ adminRouter.patch(
 
 adminRouter.get(
   '/audit-logs',
+  requirePermission('audit.view'),
   asyncHandler(async (_req, res) => {
     const logs = await listAuditLogs();
     res.json({ success: true, data: logs });
@@ -255,6 +270,7 @@ adminRouter.get(
 
 adminRouter.get(
   '/reviews',
+  requirePermission('cafe.reviews.moderate'),
   asyncHandler(async (req, res) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const result = await listAdminWebsiteReviews(status);
@@ -264,6 +280,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/reviews/:id',
+  requirePermission('cafe.reviews.moderate'),
   validateBody(AdminModerateReviewSchema),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
@@ -284,6 +301,7 @@ adminRouter.patch(
 
 adminRouter.delete(
   '/reviews/:id',
+  requirePermission('cafe.reviews.moderate'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     if (!z.string().uuid().safeParse(id).success) {
@@ -301,6 +319,7 @@ adminRouter.delete(
 
 adminRouter.get(
   '/gallery',
+  requirePermission('cafe.gallery.manage'),
   asyncHandler(async (_req, res) => {
     const photos = await listAdminGalleryPhotos();
     res.json({ success: true, data: photos });
@@ -309,6 +328,7 @@ adminRouter.get(
 
 adminRouter.post(
   '/gallery',
+  requirePermission('cafe.gallery.manage'),
   validateBody(AdminGalleryPhotoSchema),
   asyncHandler(async (req, res) => {
     const created = await createAdminGalleryPhoto({
@@ -322,6 +342,7 @@ adminRouter.post(
 
 adminRouter.post(
   '/gallery/upload-image',
+  requirePermission('cafe.gallery.manage'),
   upload.single('image'),
   asyncHandler(async (req, res) => {
     if (!req.file) {
@@ -351,6 +372,7 @@ adminRouter.post(
 
 adminRouter.patch(
   '/gallery/:id',
+  requirePermission('cafe.gallery.manage'),
   validateBody(AdminUpdateGalleryPhotoSchema),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
@@ -370,6 +392,7 @@ adminRouter.patch(
 
 adminRouter.delete(
   '/gallery/:id',
+  requirePermission('cafe.gallery.manage'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     if (!z.string().uuid().safeParse(id).success) {

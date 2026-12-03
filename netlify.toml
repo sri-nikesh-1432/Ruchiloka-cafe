@@ -3,6 +3,9 @@
   publish = "apps/web/out"
   functions = "netlify/functions"
 
+[database.migrations]
+  path = "apps/api/prisma/migrations"
+
 [build.environment]
   NODE_VERSION = "22"
   NETLIFY_NEXT_PLUGIN_SKIP = "true"

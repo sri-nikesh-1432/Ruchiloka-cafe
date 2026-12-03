@@ -10,7 +10,73 @@ datasource db {
 
 enum UserRole {
   CUSTOMER
+  STAFF
   ADMIN
+}
+
+enum StaffStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum PermissionOverrideEffect {
+  ALLOW
+  DENY
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
+  EXPIRED
+}
+
+enum StockMovementType {
+  OPENING_STOCK
+  PURCHASE_RECEIVED
+  MANUAL_INCREASE
+  MANUAL_DECREASE
+  EXACT_CORRECTION
+  EXCEL_REPLACEMENT
+  EXCEL_ADDITION
+  WASTAGE
+  DAMAGE
+  EXPIRY
+  SALE_DEDUCTION
+  RETURN
+}
+
+enum BulkUploadMode {
+  REPLACEMENT
+  ADDITION
+}
+
+enum BulkUploadStatus {
+  PREVIEWED
+  CONFIRMED
+  FAILED
+  CANCELLED
+}
+
+enum StockAlertType {
+  LOW_STOCK
+  CRITICAL_STOCK
+  OUT_OF_STOCK
+  EXPIRING_SOON
+  EXPIRED
+}
+
+enum AlertStatus {
+  ACTIVE
+  REVIEWED
+  RESOLVED
+}
+
+enum PurchaseStatus {
+  DRAFT
+  RECEIVED
+  CANCELLED
 }
 
 enum ReservationStatus {
@@ -45,18 +111,22 @@ enum GallerySourcePlatform {
 }
 
 model User {
-  id                    String         @id @default(uuid()) @db.Uuid
-  email                 String         @unique
-  name                  String
-  phone                 String?
-  passwordHash          String?        @map("password_hash")
-  role                  UserRole       @default(CUSTOMER)
-  emailVerified         Boolean        @default(false) @map("email_verified")
-  verificationTokenHash String?        @map("verification_token_hash")
-  verificationExpiresAt DateTime?      @map("verification_expires_at")
-  avatarUrl             String?        @map("avatar_url")
-  createdAt             DateTime       @default(now()) @map("created_at")
-  updatedAt             DateTime       @updatedAt @map("updated_at")
+  id                     String         @id @default(uuid()) @db.Uuid
+  email                  String         @unique
+  name                   String
+  phone                  String?
+  passwordHash           String?        @map("password_hash")
+  role                   UserRole       @default(CUSTOMER)
+  isActive               Boolean        @default(true) @map("is_active")
+  emailVerified          Boolean        @default(false) @map("email_verified")
+  verificationTokenHash  String?        @map("verification_token_hash")
+  verificationExpiresAt  DateTime?      @map("verification_expires_at")
+  passwordResetTokenHash String?        @map("password_reset_token_hash")
+  passwordResetExpiresAt DateTime?      @map("password_reset_expires_at")
+  lastLoginAt            DateTime?      @map("last_login_at")
+  avatarUrl              String?        @map("avatar_url")
+  createdAt              DateTime       @default(now()) @map("created_at")
+  updatedAt              DateTime       @updatedAt @map("updated_at")
 
   accounts         Account[]
   sessions         Session[]
@@ -65,6 +135,15 @@ model User {
   handoffs         OrderHandoff[]
   auditLogs        AuditLog[]
   moderatedReviews WebsiteReview[]
+
+  staffProfile      StaffMember?
+  sentInvitations   StaffInvitation[]        @relation("InvitedByUser")
+  stockMovements    InventoryStockMovement[] @relation("MovementEmployee")
+  inventoryUploads  InventoryUpload[]        @relation("UploadedByUser")
+  approvedUploads   InventoryUpload[]        @relation("ApprovedByUser")
+  createdPurchases  InventoryPurchase[]      @relation("CreatedPurchaseByUser")
+  receivedPurchases InventoryPurchase[]      @relation("ReceivedPurchaseByUser")
+  reviewedAlerts    InventoryAlert[]         @relation("AlertReviewedByUser")
 
   @@map("users")
 }
@@ -426,4 +505,412 @@ model GalleryPhoto {
 
   @@index([isPublished, categorySlug, displayOrder])
   @@map("gallery_photos")
+}
+
+// ============================================================================
+// RBAC & STAFF INVITATION MODELS
+// ============================================================================
+
+model Role {
+  id           String   @id @default(uuid()) @db.Uuid
+  slug         String   @unique
+  name         String
+  description  String?
+  isSystem     Boolean  @default(false) @map("is_system")
+  isSuperAdmin Boolean  @default(false) @map("is_super_admin")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  permissions  RolePermission[]
+  staffMembers StaffMember[]
+  invitations  StaffInvitation[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  module      String
+  label       String
+  description String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  roleMappings   RolePermission[]
+  staffOverrides StaffPermissionOverride[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model StaffMember {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @unique @map("user_id") @db.Uuid
+  roleId      String      @map("role_id") @db.Uuid
+  fullName    String      @map("full_name")
+  email       String      @unique
+  phone       String?
+  department  String?
+  notes       String?
+  status      StaffStatus @default(ACTIVE)
+  invitedById String?     @map("invited_by_id") @db.Uuid
+  lastLoginAt DateTime?   @map("last_login_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  user      User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role                      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  overrides StaffPermissionOverride[]
+
+  @@index([status, roleId])
+  @@map("staff_members")
+}
+
+model StaffPermissionOverride {
+  staffMemberId String                   @map("staff_member_id") @db.Uuid
+  permissionId  String                   @map("permission_id") @db.Uuid
+  effect        PermissionOverrideEffect
+  createdAt     DateTime                 @default(now()) @map("created_at")
+
+  staffMember StaffMember @relation(fields: [staffMemberId], references: [id], onDelete: Cascade)
+  permission  Permission  @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([staffMemberId, permissionId])
+  @@map("staff_permission_overrides")
+}
+
+model StaffInvitation {
+  id                  String           @id @default(uuid()) @db.Uuid
+  fullName            String           @map("full_name")
+  email               String
+  phone               String?
+  department          String?
+  notes               String?
+  roleId              String           @map("role_id") @db.Uuid
+  customOverridesJson Json?            @map("custom_overrides_json")
+  tokenHash           String           @unique @map("token_hash")
+  status              InvitationStatus @default(PENDING)
+  expiresAt           DateTime         @map("expires_at")
+  invitedById         String           @map("invited_by_id") @db.Uuid
+  acceptedByUserId    String?          @map("accepted_by_user_id") @db.Uuid
+  acceptedAt          DateTime?        @map("accepted_at")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+
+  role      Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  invitedBy User @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([email, status])
+  @@index([expiresAt])
+  @@map("staff_invitations")
+}
+
+// ============================================================================
+// INVENTORY MANAGEMENT MODELS (NORMALIZED + FIXED-POINT DECIMAL TYPES)
+// ============================================================================
+
+model InventoryCategory {
+  id           String   @id @default(uuid()) @db.Uuid
+  slug         String   @unique
+  name         String
+  description  String?
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  products InventoryProduct[]
+
+  @@map("inventory_categories")
+}
+
+model InventoryUnit {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique
+  name         String
+  abbreviation String
+  allowDecimal Boolean  @default(false) @map("allow_decimal")
+  isSystem     Boolean  @default(false) @map("is_system")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  products InventoryProduct[]
+
+  @@map("inventory_units")
+}
+
+model InventorySupplier {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String
+  company       String
+  contactPerson String?  @map("contact_person")
+  phone         String
+  email         String?
+  address       String?
+  gstin         String?
+  notes         String?
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  products  InventoryProduct[]
+  batches   InventoryBatch[]
+  purchases InventoryPurchase[]
+
+  @@index([isActive, name])
+  @@map("inventory_suppliers")
+}
+
+model InventoryProduct {
+  id                  String    @id @default(uuid()) @db.Uuid
+  name                String
+  sku                 String    @unique
+  barcode             String?
+  description         String?
+  imageUrl            String?   @map("image_url")
+  categoryId          String    @map("category_id") @db.Uuid
+  subcategory         String?
+  productType         String?   @map("product_type")
+  isActive            Boolean   @default(true) @map("is_active")
+
+  companyName         String    @map("company_name")
+  brandName           String    @map("brand_name")
+  variant             String?
+  manufacturerRef     String?   @map("manufacturer_ref")
+
+  purchaseCost        Decimal   @default(0) @map("purchase_cost") @db.Decimal(12, 2)
+  sellingPrice        Decimal   @default(0) @map("selling_price") @db.Decimal(12, 2)
+  lastPurchasePrice   Decimal   @default(0) @map("last_purchase_price") @db.Decimal(12, 2)
+  averagePurchaseCost Decimal   @default(0) @map("average_purchase_cost") @db.Decimal(12, 2)
+  taxRatePercent      Decimal   @default(0) @map("tax_rate_percent") @db.Decimal(5, 2)
+
+  openingQuantity     Decimal   @default(0) @map("opening_quantity") @db.Decimal(12, 3)
+  currentQuantity     Decimal   @default(0) @map("current_quantity") @db.Decimal(12, 3)
+  minimumStock        Decimal   @default(5) @map("minimum_stock") @db.Decimal(12, 3)
+  criticalStock       Decimal   @default(2) @map("critical_stock") @db.Decimal(12, 3)
+  maximumStock        Decimal?  @map("maximum_stock") @db.Decimal(12, 3)
+  reorderQuantity     Decimal   @default(10) @map("reorder_quantity") @db.Decimal(12, 3)
+  unitId              String    @map("unit_id") @db.Uuid
+
+  primarySupplierId   String?   @map("primary_supplier_id") @db.Uuid
+  storageLocation     String?   @map("storage_location")
+  trackBatchExpiry    Boolean   @default(false) @map("track_batch_expiry")
+  version             Int       @default(1)
+  lastStockUpdatedAt  DateTime? @map("last_stock_updated_at")
+  lastEditedById      String?   @map("last_edited_by_id") @db.Uuid
+  createdById         String?   @map("created_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  category        InventoryCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  unit            InventoryUnit            @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  primarySupplier InventorySupplier?       @relation(fields: [primarySupplierId], references: [id], onDelete: SetNull)
+  batches         InventoryBatch[]
+  movements       InventoryStockMovement[]
+  alerts          InventoryAlert[]
+  purchaseItems   InventoryPurchaseItem[]
+  uploadRows      InventoryUploadRow[]
+
+  @@index([isActive, categoryId, name])
+  @@index([barcode])
+  @@index([companyName, brandName])
+  @@map("inventory_products")
+}
+
+model InventoryBatch {
+  id                String    @id @default(uuid()) @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  supplierId        String?   @map("supplier_id") @db.Uuid
+  purchaseId        String?   @map("purchase_id") @db.Uuid
+  batchNumber       String?   @map("batch_number")
+  invoiceNumber     String?   @map("invoice_number")
+  purchaseDate      DateTime? @map("purchase_date")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+  quantityReceived  Decimal   @map("quantity_received") @db.Decimal(12, 3)
+  quantityRemaining Decimal   @map("quantity_remaining") @db.Decimal(12, 3)
+  unitCost          Decimal   @map("unit_cost") @db.Decimal(12, 2)
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  product  InventoryProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier InventorySupplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchase InventoryPurchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+
+  @@index([productId, expiryDate])
+  @@map("inventory_batches")
+}
+
+model InventoryPurchase {
+  id             String         @id @default(uuid()) @db.Uuid
+  purchaseNumber String         @unique @map("purchase_number")
+  supplierId     String         @map("supplier_id") @db.Uuid
+  invoiceNumber  String?        @map("invoice_number")
+  purchaseDate   DateTime       @map("purchase_date")
+  status         PurchaseStatus @default(DRAFT)
+  totalAmount    Decimal        @default(0) @map("total_amount") @db.Decimal(12, 2)
+  notes          String?
+  createdById    String         @map("created_by_id") @db.Uuid
+  receivedById   String?        @map("received_by_id") @db.Uuid
+  receivedAt     DateTime?      @map("received_at")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  supplier   InventorySupplier        @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy  User                     @relation("CreatedPurchaseByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  receivedBy User?                    @relation("ReceivedPurchaseByUser", fields: [receivedById], references: [id], onDelete: SetNull)
+  items      InventoryPurchaseItem[]
+  batches    InventoryBatch[]
+  movements  InventoryStockMovement[]
+
+  @@index([status, purchaseDate])
+  @@index([supplierId])
+  @@map("inventory_purchases")
+}
+
+model InventoryPurchaseItem {
+  id                String    @id @default(uuid()) @db.Uuid
+  purchaseId        String    @map("purchase_id") @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  quantity          Decimal   @db.Decimal(12, 3)
+  unitCost          Decimal   @map("unit_cost") @db.Decimal(12, 2)
+  lineTotal         Decimal   @map("line_total") @db.Decimal(12, 2)
+  batchNumber       String?   @map("batch_number")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+
+  purchase InventoryPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  InventoryProduct  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+  @@map("inventory_purchase_items")
+}
+
+model InventoryUpload {
+  id                  String           @id @default(uuid()) @db.Uuid
+  uploadCode          String           @unique @map("upload_code")
+  fileName            String           @map("file_name")
+  fileHash            String           @map("file_hash")
+  fileSizeBytes       Int              @map("file_size_bytes")
+  uploadMode          BulkUploadMode   @map("upload_mode")
+  status              BulkUploadStatus @default(PREVIEWED)
+  totalRows           Int              @map("total_rows")
+  matchedRows         Int              @map("matched_rows")
+  unmatchedRows       Int              @map("unmatched_rows")
+  successfulRows      Int              @default(0) @map("successful_rows")
+  failedRows          Int              @default(0) @map("failed_rows")
+  stockIncreasesCount Int              @default(0) @map("stock_increases_count")
+  stockDecreasesCount Int              @default(0) @map("stock_decreases_count")
+  uploadedById        String           @map("uploaded_by_id") @db.Uuid
+  approvedById        String?          @map("approved_by_id") @db.Uuid
+  confirmedAt         DateTime?        @map("confirmed_at")
+  errorSummary        String?          @map("error_summary")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+
+  uploadedBy User                    @relation("UploadedByUser", fields: [uploadedById], references: [id], onDelete: Restrict)
+  approvedBy User?                   @relation("ApprovedByUser", fields: [approvedById], references: [id], onDelete: SetNull)
+  rows       InventoryUploadRow[]
+  movements  InventoryStockMovement[]
+
+  @@index([status, createdAt])
+  @@index([fileHash])
+  @@map("inventory_uploads")
+}
+
+model InventoryUploadRow {
+  id               String   @id @default(uuid()) @db.Uuid
+  uploadId         String   @map("upload_id") @db.Uuid
+  rowNumber        Int      @map("row_number")
+  rawSku           String?  @map("raw_sku")
+  rawName          String?  @map("raw_name")
+  matchedProductId String?  @map("matched_product_id") @db.Uuid
+  existingQuantity Decimal? @map("existing_quantity") @db.Decimal(12, 3)
+  uploadedQuantity Decimal? @map("uploaded_quantity") @db.Decimal(12, 3)
+  proposedQuantity Decimal? @map("proposed_quantity") @db.Decimal(12, 3)
+  deltaQuantity    Decimal? @map("delta_quantity") @db.Decimal(12, 3)
+  matchStatus      String   @map("match_status")
+  validationError  String?  @map("validation_error")
+  applied          Boolean  @default(false)
+  rawRowJson       Json     @map("raw_row_json")
+
+  upload         InventoryUpload   @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  matchedProduct InventoryProduct? @relation(fields: [matchedProductId], references: [id], onDelete: SetNull)
+
+  @@index([uploadId, rowNumber])
+  @@map("inventory_upload_rows")
+}
+
+model InventoryStockMovement {
+  id               String            @id @default(uuid()) @db.Uuid
+  productId        String            @map("product_id") @db.Uuid
+  movementType     StockMovementType @map("movement_type")
+  previousQuantity Decimal           @map("previous_quantity") @db.Decimal(12, 3)
+  quantityChange   Decimal           @map("quantity_change") @db.Decimal(12, 3)
+  finalQuantity    Decimal           @map("final_quantity") @db.Decimal(12, 3)
+  unitCostAtTime   Decimal?          @map("unit_cost_at_time") @db.Decimal(12, 2)
+  reason           String
+  notes            String?
+  uploadId         String?           @map("upload_id") @db.Uuid
+  purchaseId       String?           @map("purchase_id") @db.Uuid
+  employeeId       String            @map("employee_id") @db.Uuid
+  employeeEmail    String            @map("employee_email")
+  createdAt        DateTime          @default(now()) @map("created_at")
+
+  product  InventoryProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  upload   InventoryUpload?   @relation(fields: [uploadId], references: [id], onDelete: SetNull)
+  purchase InventoryPurchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  employee User               @relation("MovementEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt])
+  @@index([movementType, createdAt])
+  @@index([createdAt])
+  @@map("inventory_stock_movements")
+}
+
+model InventoryAlert {
+  id              String         @id @default(uuid()) @db.Uuid
+  productId       String         @map("product_id") @db.Uuid
+  alertType       StockAlertType @map("alert_type")
+  thresholdValue  Decimal?       @map("threshold_value") @db.Decimal(12, 3)
+  currentQuantity Decimal        @map("current_quantity") @db.Decimal(12, 3)
+  message         String
+  status          AlertStatus    @default(ACTIVE)
+  reviewedById    String?        @map("reviewed_by_id") @db.Uuid
+  reviewedAt      DateTime?      @map("reviewed_at")
+  reviewNote      String?        @map("review_note")
+  resolvedAt      DateTime?      @map("resolved_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  product    InventoryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  reviewedBy User?            @relation("AlertReviewedByUser", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, alertType, createdAt])
+  @@index([productId, status])
+  @@map("inventory_alerts")
+}
+
+model InventorySetting {
+  id                         String   @id @default(uuid()) @db.Uuid
+  key                        String   @unique @default("default")
+  defaultMinimumStock        Decimal  @default(5) @map("default_minimum_stock") @db.Decimal(12, 3)
+  defaultCriticalStock       Decimal  @default(2) @map("default_critical_stock") @db.Decimal(12, 3)
+  expiryWarningDays          Int      @default(14) @map("expiry_warning_days")
+  invitationExpiryHours      Int      @default(48) @map("invitation_expiry_hours")
+  requireReasonForManualAdjust Boolean @default(true) @map("require_reason_for_manual_adjust")
+  allowWaiterViewStockQty    Boolean  @default(true) @map("allow_waiter_view_stock_qty")
+  enableExpiryAlerts         Boolean  @default(true) @map("enable_expiry_alerts")
+  currencyCode               String   @default("INR") @map("currency_code")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  @@map("inventory_settings")
 }

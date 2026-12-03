@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import {
   CheckCircle2,
   ClipboardList,
@@ -32,6 +31,7 @@ import {
   type GallerySourcePlatform,
   type MenuCategoryDto,
   type MenuItemDto,
+  type PermissionKey,
   type ReservationDto,
   type ReservationStatus,
   type ReviewModerationStatus,
@@ -39,7 +39,8 @@ import {
 } from '@ruchiloka/shared';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
-import { PageTransitionWrapper } from '@/components/motion/MotionPrimitives';
+import { canUserAny, isActiveStaff } from '@/lib/auth/permissions';
+import { AdminShell } from '@/components/admin/AdminShell';
 
 type AdminTab =
   | 'overview'
@@ -100,7 +101,7 @@ interface AuditLogRow {
 }
 
 export default function AdminDashboardPage() {
-  const { user, authLoading, pushToast, refreshSettings } = useApp();
+  const { user, pushToast, refreshSettings } = useApp();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -223,7 +224,7 @@ export default function AdminDashboardPage() {
   }, [resDateFilter, resStatusFilter, resSearch, reviewStatusFilter, customerSearch, pushToast]);
 
   useEffect(() => {
-    if (user?.role === 'ADMIN') {
+    if (isActiveStaff(user)) {
       void loadTabData(activeTab);
     }
   }, [user, activeTab, loadTabData]);
@@ -566,64 +567,86 @@ export default function AdminDashboardPage() {
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="pt-32 pb-24 editorial-container">
-        <div className="h-72 animate-pulse rounded-3xl bg-ivory border border-beige-border" />
-      </div>
-    );
-  }
-
-  if (!user || user.role !== 'ADMIN') {
-    return (
-      <div className="pt-32 pb-24 editorial-container max-w-md">
-        <div className="rounded-[2rem] border border-beige-border bg-ivory p-10 text-center space-y-5 shadow-card">
-          <ShieldAlert className="mx-auto h-10 w-10 text-cognac" />
-          <h1 className="font-serif text-3xl font-semibold text-dark-brown">
-            Administrator Access Only
-          </h1>
-          <p className="text-sm text-coffee-muted">
-            {user
-              ? 'Your account does not have administrator privileges.'
-              : 'Please sign in with an administrator account to manage Ruchiloka Café.'}
-          </p>
-          <Link
-            href={user ? '/profile' : '/login?next=/admin'}
-            className="inline-flex rounded-full bg-dark-brown px-7 py-3.5 text-xs font-semibold uppercase tracking-wider text-cream hover:bg-cognac transition-colors"
-          >
-            {user ? 'Return to Profile' : 'Sign In as Admin'}
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const tabs: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'overview', label: 'Overview', icon: ShieldCheck },
-    { id: 'menu', label: 'Menu & Add-ons', icon: Utensils },
-    { id: 'reservations', label: 'Reservations', icon: ClipboardList },
-    { id: 'reviews', label: 'Reviews', icon: MessageSquare },
-    { id: 'gallery', label: 'Gallery', icon: ImageIcon },
-    { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'settings', label: 'Settings & Integrations', icon: Settings },
-    { id: 'audit', label: 'Audit Logs', icon: ShieldAlert },
+  const allTabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    requiredAny: PermissionKey[];
+  }> = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      icon: ShieldCheck,
+      requiredAny: [
+        'cafe.reservations.manage',
+        'cafe.menu.manage',
+        'cafe.reviews.moderate',
+        'cafe.gallery.manage',
+        'settings.view',
+        'audit.view',
+      ],
+    },
+    {
+      id: 'menu',
+      label: 'Menu & Add-ons',
+      icon: Utensils,
+      requiredAny: ['cafe.menu.manage'],
+    },
+    {
+      id: 'reservations',
+      label: 'Reservations',
+      icon: ClipboardList,
+      requiredAny: ['cafe.reservations.manage'],
+    },
+    {
+      id: 'reviews',
+      label: 'Reviews',
+      icon: MessageSquare,
+      requiredAny: ['cafe.reviews.moderate'],
+    },
+    {
+      id: 'gallery',
+      label: 'Gallery',
+      icon: ImageIcon,
+      requiredAny: ['cafe.gallery.manage'],
+    },
+    {
+      id: 'customers',
+      label: 'Customers',
+      icon: Users,
+      requiredAny: ['cafe.reservations.manage', 'staff.view'],
+    },
+    {
+      id: 'settings',
+      label: 'Settings & Integrations',
+      icon: Settings,
+      requiredAny: ['settings.view'],
+    },
+    {
+      id: 'audit',
+      label: 'Audit Logs',
+      icon: ShieldAlert,
+      requiredAny: ['audit.view'],
+    },
   ];
 
-  return (
-    <PageTransitionWrapper className="pt-32 pb-24">
-      <div className="editorial-container space-y-8">
-        <div className="border-b border-beige-border pb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <span className="editorial-kicker">Management Studio</span>
-            <h1 className="mt-2 editorial-heading text-4xl font-semibold">
-              Ruchiloka Admin Dashboard
-            </h1>
-          </div>
-          <span className="font-mono text-xs text-coffee-muted">
-            Signed in as {user.email}
-          </span>
-        </div>
+  const tabs = allTabs.filter((tab) => !user || canUserAny(user, tab.requiredAny));
 
+  return (
+    <AdminShell
+      title="Café Operations Studio"
+      subtitle="Manage public menu dishes, table reservations, guest reviews, café gallery photographs, and website settings."
+      breadcrumbs={[{ label: 'Café Operations' }]}
+      requiredAnyPermissions={[
+        'cafe.reservations.manage',
+        'cafe.menu.manage',
+        'cafe.reviews.moderate',
+        'cafe.gallery.manage',
+        'settings.view',
+        'audit.view',
+      ]}
+    >
+      <div className="space-y-8">
         {/* Navigation Tabs */}
         <div className="flex flex-wrap gap-2">
           {tabs.map((tab) => {
@@ -1932,6 +1955,6 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
-    </PageTransitionWrapper>
+    </AdminShell>
   );
 }

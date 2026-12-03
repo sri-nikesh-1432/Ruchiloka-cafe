@@ -1,5 +1,13 @@
-import 'dotenv/config';
+if (typeof require === 'function') {
+  try {
+    // Load local .env in development/CLI without crashing slim serverless bundles
+    require('dotenv/config');
+  } catch {
+    // No-op when dotenv is excluded in serverless deployments
+  }
+}
 import { z } from 'zod';
+import { resolveDatabaseConnectionUrl, resolveNetlifyRuntimeEnvVar } from '../lib/netlifyEnv';
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -18,6 +26,7 @@ const EnvSchema = z.object({
     .optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(60).default(14),
   COOKIE_DOMAIN: z.string().optional(),
+  OWNER_BOOTSTRAP_TOKEN: z.string().min(12).optional().or(z.literal('')),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().url().optional(),
@@ -66,6 +75,7 @@ export interface AppConfig {
   sessionSecret: string;
   sessionTtlDays: number;
   cookieDomain?: string;
+  ownerBootstrapToken?: string;
   googleOAuth: {
     enabled: boolean;
     clientId?: string;
@@ -107,6 +117,20 @@ let cachedConfig: AppConfig | null = null;
 
 export function getConfig(): AppConfig {
   if (cachedConfig) return cachedConfig;
+
+  resolveDatabaseConnectionUrl();
+  for (const k of [
+    'SESSION_SECRET',
+    'OWNER_BOOTSTRAP_TOKEN',
+    'FRONTEND_URL',
+    'BACKEND_URL',
+    'CORS_ALLOWED_ORIGINS',
+    'ADMIN_NOTIFICATION_EMAIL',
+    'POSTMARK_SERVER_TOKEN',
+    'POSTMARK_FROM_EMAIL',
+  ]) {
+    resolveNetlifyRuntimeEnvVar(k);
+  }
 
   const parsed = EnvSchema.safeParse(process.env);
   if (!parsed.success) {
@@ -196,6 +220,7 @@ export function getConfig(): AppConfig {
       raw.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-in-prod-1234',
     sessionTtlDays: raw.SESSION_TTL_DAYS,
     cookieDomain: raw.COOKIE_DOMAIN || undefined,
+    ownerBootstrapToken: raw.OWNER_BOOTSTRAP_TOKEN?.trim() || undefined,
     googleOAuth: {
       enabled: googleEnabled,
       clientId: raw.GOOGLE_CLIENT_ID,

@@ -1,22 +1,40 @@
 import type {
   AdminSettingsDto,
   AuthUser,
+  BulkUploadMode,
+  BulkUploadRecordDto,
   CartDto,
   GalleryPhotoDto,
+  InventoryBatchDto,
+  InventoryCategoryDto,
+  InventoryOverviewDto,
+  InventoryProductDto,
+  InventorySettingsDto,
+  InventoryUnitDto,
   MenuCategoryDto,
   MenuItemDto,
   OrderHandoffResultDto,
   OrderingProvider,
   OrderingProviderStatusDto,
+  PermissionKey,
   PublicGalleryPayloadDto,
   PublicReviewsPayloadDto,
   PublicSiteSettingsDto,
+  PurchaseDto,
   ReservationDto,
   ReservationSlotAvailabilityDto,
   ReservationStatus,
   ReviewModerationStatus,
+  RoleDto,
+  StaffInvitationDto,
+  StaffMemberDto,
+  StaffStatus,
+  StockAlertDto,
+  StockMovementDto,
+  SupplierDto,
   WebsiteReviewDto,
 } from '@ruchiloka/shared';
+import { buildApiV1Url } from '@/config/urls';
 import { apiFetch } from './client';
 
 export interface MenuQueryParams {
@@ -368,5 +386,313 @@ export const api = {
         body: formData,
       });
     },
+  },
+
+  adminAuth: {
+    bootstrapStatus: () =>
+      apiFetch<{ needsOwnerSetup: boolean; webClaimEnabled: boolean }>('/admin/auth/bootstrap-status'),
+    bootstrapOwner: (data: {
+      setupToken: string;
+      name: string;
+      email: string;
+      phone?: string;
+      password: string;
+    }) =>
+      apiFetch<{ user: AuthUser }>('/admin/auth/bootstrap-owner', {
+        method: 'POST',
+        body: data,
+      }),
+    login: (data: { email: string; password: string }) =>
+      apiFetch<{ user: AuthUser }>('/admin/auth/login', {
+        method: 'POST',
+        body: data,
+      }),
+    forgotPassword: (email: string) =>
+      apiFetch<{ message: string }>('/admin/auth/forgot-password', {
+        method: 'POST',
+        body: { email },
+      }),
+    resetPassword: (data: { token: string; password: string }) =>
+      apiFetch<{ message: string }>('/admin/auth/reset-password', {
+        method: 'POST',
+        body: data,
+      }),
+  },
+
+  staff: {
+    list: () => apiFetch<{ staff: StaffMemberDto[]; invitations: StaffInvitationDto[] }>('/admin/staff'),
+    update: (
+      id: string,
+      data: {
+        roleId?: string;
+        department?: string | null;
+        phone?: string | null;
+        notes?: string | null;
+        status?: StaffStatus;
+        customOverrides?: Array<{ permissionKey: PermissionKey; effect: 'ALLOW' | 'DENY' }>;
+      }
+    ) =>
+      apiFetch<StaffMemberDto>(`/admin/staff/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+    invite: (data: {
+      fullName: string;
+      email: string;
+      roleId: string;
+      phone?: string;
+      department?: string;
+      notes?: string;
+      expiryHours?: number;
+      sendEmail?: boolean;
+      customOverrides?: Array<{ permissionKey: PermissionKey; effect: 'ALLOW' | 'DENY' }>;
+    }) =>
+      apiFetch<{
+        invitation: StaffInvitationDto;
+        emailSent: boolean;
+        fallbackAcceptUrl?: string;
+      }>('/admin/invitations', {
+        method: 'POST',
+        body: data,
+      }),
+    resendInvite: (id: string) =>
+      apiFetch<{
+        invitation: StaffInvitationDto;
+        emailSent: boolean;
+        fallbackAcceptUrl?: string;
+      }>(`/admin/invitations/${encodeURIComponent(id)}/resend`, {
+        method: 'POST',
+      }),
+    cancelInvite: (id: string) =>
+      apiFetch<{ cancelled: boolean; id: string }>(
+        `/admin/invitations/${encodeURIComponent(id)}/cancel`,
+        { method: 'POST' }
+      ),
+    verifyInvite: (token: string) =>
+      apiFetch<{
+        email: string;
+        fullName: string;
+        phone: string | null;
+        department: string | null;
+        roleName: string;
+        expiresAt: string;
+        hasExistingAccount: boolean;
+      }>('/admin/invitations/verify', { query: { token } }),
+    acceptInvite: (data: { token: string; fullName: string; phone?: string; password?: string }) =>
+      apiFetch<{ user: AuthUser }>('/admin/invitations/accept', {
+        method: 'POST',
+        body: data,
+      }),
+    listRoles: () => apiFetch<RoleDto[]>('/admin/roles'),
+    listPermissions: () =>
+      apiFetch<
+        Array<{ id: string; key: PermissionKey; module: string; label: string; description: string }>
+      >('/admin/roles/permissions'),
+    createRole: (data: {
+      name: string;
+      slug?: string;
+      description?: string;
+      permissions: PermissionKey[];
+    }) => apiFetch<RoleDto>('/admin/roles', { method: 'POST', body: data }),
+    updateRole: (
+      id: string,
+      data: { name?: string; description?: string | null; permissions?: PermissionKey[] }
+    ) =>
+      apiFetch<RoleDto>(`/admin/roles/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+  },
+
+  inventory: {
+    overview: () => apiFetch<InventoryOverviewDto>('/admin/inventory/overview'),
+    meta: () =>
+      apiFetch<{ categories: InventoryCategoryDto[]; units: InventoryUnitDto[] }>(
+        '/admin/inventory/meta'
+      ),
+    createCategory: (data: { name: string; description?: string }) =>
+      apiFetch<InventoryCategoryDto>('/admin/inventory/categories', { method: 'POST', body: data }),
+    createUnit: (data: {
+      code: string;
+      name: string;
+      abbreviation: string;
+      allowDecimal: boolean;
+    }) => apiFetch<InventoryUnitDto>('/admin/inventory/units', { method: 'POST', body: data }),
+
+    listProducts: (params?: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      categoryId?: string;
+      supplierId?: string;
+      health?: string;
+      active?: 'all' | 'active' | 'archived';
+      sort?: string;
+    }) =>
+      apiFetch<{
+        items: InventoryProductDto[];
+        total: number;
+        page: number;
+        pageSize: number;
+        totalPages: number;
+      }>('/admin/inventory/products', { query: params }),
+
+    getProduct: (id: string) =>
+      apiFetch<{
+        product: InventoryProductDto;
+        batches: InventoryBatchDto[];
+        movements: StockMovementDto[];
+        alerts: StockAlertDto[];
+      }>(`/admin/inventory/products/${encodeURIComponent(id)}`),
+
+    createProduct: (data: Record<string, unknown>) =>
+      apiFetch<InventoryProductDto>('/admin/inventory/products', { method: 'POST', body: data }),
+
+    updateProduct: (id: string, data: Record<string, unknown>) =>
+      apiFetch<InventoryProductDto>(`/admin/inventory/products/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+
+    archiveProduct: (id: string, isActive: boolean) =>
+      apiFetch<InventoryProductDto>(`/admin/inventory/products/${encodeURIComponent(id)}/archive`, {
+        method: 'POST',
+        body: { isActive },
+      }),
+
+    uploadProductImage: (file: File) => {
+      const formData = new FormData();
+      formData.append('image', file);
+      return apiFetch<{ imageUrl: string }>('/admin/inventory/products/upload-image', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+
+    adjustStock: (
+      id: string,
+      data: {
+        mode: 'INCREMENT' | 'DECREMENT' | 'SET_EXACT';
+        quantityValue: number;
+        expectedVersion: number;
+        reasonCode: string;
+        notes?: string;
+      }
+    ) =>
+      apiFetch<{ product: InventoryProductDto; movement: StockMovementDto }>(
+        `/admin/inventory/products/${encodeURIComponent(id)}/adjust`,
+        { method: 'POST', body: data }
+      ),
+
+    listUploads: () => apiFetch<BulkUploadRecordDto[]>('/admin/inventory/uploads'),
+
+    previewBulkUpload: (
+      file: File,
+      uploadMode: BulkUploadMode,
+      columnMapping?: Record<string, string>
+    ) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('uploadMode', uploadMode);
+      if (columnMapping) {
+        formData.append('columnMapping', JSON.stringify(columnMapping));
+      }
+      return apiFetch<{
+        upload: BulkUploadRecordDto;
+        detectedHeaders: string[];
+        duplicateWarning: string | null;
+      }>('/admin/inventory/uploads/preview', { method: 'POST', body: formData });
+    },
+
+    confirmBulkUpload: (data: {
+      uploadId: string;
+      createMissingProducts?: boolean;
+      defaultCategoryId?: string;
+      defaultUnitId?: string;
+    }) =>
+      apiFetch<BulkUploadRecordDto>('/admin/inventory/uploads/confirm', {
+        method: 'POST',
+        body: data,
+      }),
+
+    getTemplateUrl: (format: 'xlsx' | 'csv') =>
+      `${buildApiV1Url('/admin/inventory/uploads/template')}?format=${format}`,
+
+    getUploadReportUrl: (uploadId: string, format: 'xlsx' | 'csv') =>
+      `${buildApiV1Url(`/admin/inventory/uploads/${encodeURIComponent(uploadId)}/report`)}?format=${format}`,
+
+    listAlerts: (params?: { status?: string; alertType?: string }) =>
+      apiFetch<StockAlertDto[]>('/admin/inventory/alerts', { query: params }),
+
+    reviewAlert: (id: string, reviewNote?: string) =>
+      apiFetch<StockAlertDto>(`/admin/inventory/alerts/${encodeURIComponent(id)}/review`, {
+        method: 'POST',
+        body: { reviewNote: reviewNote || '' },
+      }),
+
+    listMovements: (params?: {
+      page?: number;
+      pageSize?: number;
+      productId?: string;
+      movementType?: string;
+      search?: string;
+      fromDate?: string;
+      toDate?: string;
+    }) =>
+      apiFetch<{
+        items: StockMovementDto[];
+        total: number;
+        page: number;
+        pageSize: number;
+        totalPages: number;
+      }>('/admin/inventory/movements', { query: params }),
+
+    listSuppliers: () => apiFetch<SupplierDto[]>('/admin/inventory/suppliers'),
+    createSupplier: (data: Record<string, unknown>) =>
+      apiFetch<SupplierDto>('/admin/inventory/suppliers', { method: 'POST', body: data }),
+    updateSupplier: (id: string, data: Record<string, unknown>) =>
+      apiFetch<SupplierDto>(`/admin/inventory/suppliers/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+
+    listPurchases: () => apiFetch<PurchaseDto[]>('/admin/inventory/purchases'),
+    createPurchase: (data: Record<string, unknown>) =>
+      apiFetch<PurchaseDto>('/admin/inventory/purchases', { method: 'POST', body: data }),
+    confirmPurchaseReceipt: (id: string) =>
+      apiFetch<PurchaseDto>(`/admin/inventory/purchases/${encodeURIComponent(id)}/receive`, {
+        method: 'POST',
+      }),
+
+    getReport: (params: { type: string; fromDate?: string; toDate?: string }) =>
+      apiFetch<{
+        reportType: string;
+        title: string;
+        generatedAt: string;
+        columns: Array<{ key: string; label: string }>;
+        rows: Array<Record<string, unknown>>;
+        summary: Record<string, string | number>;
+      }>('/admin/inventory/reports', { query: params }),
+
+    getReportExportUrl: (params: {
+      type: string;
+      format: 'xlsx' | 'csv';
+      fromDate?: string;
+      toDate?: string;
+    }) => {
+      const url = new URL(buildApiV1Url('/admin/inventory/reports/export'));
+      url.searchParams.set('type', params.type);
+      url.searchParams.set('format', params.format);
+      if (params.fromDate) url.searchParams.set('fromDate', params.fromDate);
+      if (params.toDate) url.searchParams.set('toDate', params.toDate);
+      return url.toString();
+    },
+
+    getSettings: () => apiFetch<InventorySettingsDto>('/admin/inventory/settings'),
+    updateSettings: (data: Partial<InventorySettingsDto>) =>
+      apiFetch<InventorySettingsDto>('/admin/inventory/settings', {
+        method: 'PATCH',
+        body: data,
+      }),
   },
 };

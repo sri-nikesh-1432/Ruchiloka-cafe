@@ -15,11 +15,7 @@ import '@fontsource/jetbrains-mono/700.css';
 import { MotionConfig } from 'framer-motion';
 import './globals.css';
 import { AppProvider } from '@/context/AppContext';
-import { Navbar } from '@/components/layout/Navbar';
-import { Footer } from '@/components/layout/Footer';
-import { CartDrawer } from '@/components/cart/CartDrawer';
-import { OrderingModal } from '@/components/ordering/OrderingModal';
-import { ToastViewport } from '@/components/layout/ToastViewport';
+import { SiteShell } from '@/components/layout/SiteShell';
 
 export const metadata: Metadata = {
   metadataBase: new URL(
@@ -46,12 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-screen flex flex-col bg-cream text-dark-brown font-sans antialiased">
         <MotionConfig reducedMotion="user">
           <AppProvider>
-            <Navbar />
-            <main className="flex-1">{children}</main>
-            <Footer />
-            <CartDrawer />
-            <OrderingModal />
-            <ToastViewport />
+            <SiteShell>{children}</SiteShell>
           </AppProvider>
         </MotionConfig>
       </body>

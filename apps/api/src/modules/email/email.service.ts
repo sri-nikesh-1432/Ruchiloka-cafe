@@ -4,9 +4,11 @@ import { prisma } from '../../lib/prisma';
 import { getConfig } from '../../config/env';
 import { getEffectiveNotificationRecipients } from '../settings/settings.service';
 import {
+  buildAdminPasswordResetEmail,
   buildAdminReservationNotificationEmail,
   buildContactEnquiryEmail,
   buildReservationLifecycleEmail,
+  buildStaffInvitationEmail,
   buildVerificationEmail,
   type ReservationEmailDetails,
 } from './email.templates';
@@ -250,4 +252,55 @@ export async function dispatchContactEnquiryNotifications(params: {
       })
     )
   );
+}
+
+export async function dispatchStaffInvitationEmail(params: {
+  fullName: string;
+  email: string;
+  roleName: string;
+  department?: string | null;
+  invitedByName: string;
+  rawToken: string;
+  expiresInHours: number;
+}): Promise<SendEmailResult> {
+  const config = getConfig();
+  const acceptUrl = `${config.frontendUrl}/admin/accept-invite?token=${encodeURIComponent(params.rawToken)}`;
+  const tpl = buildStaffInvitationEmail({
+    fullName: params.fullName,
+    roleName: params.roleName,
+    department: params.department,
+    invitedByName: params.invitedByName,
+    acceptUrl,
+    expiresInHours: params.expiresInHours,
+  });
+
+  return sendTransactionalEmail({
+    eventType: 'STAFF_INVITATION',
+    to: params.email,
+    subject: tpl.subject,
+    html: tpl.html,
+    metadata: { roleName: params.roleName },
+  });
+}
+
+export async function dispatchAdminPasswordResetEmail(params: {
+  name: string;
+  email: string;
+  rawToken: string;
+  expiresMinutes: number;
+}): Promise<SendEmailResult> {
+  const config = getConfig();
+  const resetUrl = `${config.frontendUrl}/admin/reset-password?token=${encodeURIComponent(params.rawToken)}`;
+  const tpl = buildAdminPasswordResetEmail({
+    name: params.name,
+    resetUrl,
+    expiresMinutes: params.expiresMinutes,
+  });
+
+  return sendTransactionalEmail({
+    eventType: 'ADMIN_PASSWORD_RESET',
+    to: params.email,
+    subject: tpl.subject,
+    html: tpl.html,
+  });
 }

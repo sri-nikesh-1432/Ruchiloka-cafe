@@ -19,6 +19,7 @@ interface ParchmentWallClockProps {
 }
 
 const ROMAN_NUMERALS = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+const STATIC_SSR_BASELINE = new Date('2026-01-01T06:00:00.000Z');
 
 export function ParchmentWallClock({
   windows,
@@ -28,7 +29,7 @@ export function ParchmentWallClock({
   showPlaque = true,
 }: ParchmentWallClockProps) {
   const prefersReduced = useReducedMotion();
-  const [currentDate, setCurrentDate] = useState<Date>(simulatedDate || new Date());
+  const [currentDate, setCurrentDate] = useState<Date>(simulatedDate || STATIC_SSR_BASELINE);
 
   // Update clock every second when not in simulated mode
   useEffect(() => {
@@ -132,10 +133,10 @@ export function ParchmentWallClock({
                   const isHour = i % 5 === 0;
                   const rOuter = dialRadius - 12;
                   const rInner = isHour ? dialRadius - 20 : dialRadius - 16;
-                  const x1 = Math.sin(angle) * rOuter;
-                  const y1 = -Math.cos(angle) * rOuter;
-                  const x2 = Math.sin(angle) * rInner;
-                  const y2 = -Math.cos(angle) * rInner;
+                  const x1 = Number((Math.sin(angle) * rOuter).toFixed(2));
+                  const y1 = Number((-Math.cos(angle) * rOuter).toFixed(2));
+                  const x2 = Number((Math.sin(angle) * rInner).toFixed(2));
+                  const y2 = Number((-Math.cos(angle) * rInner).toFixed(2));
 
                   return (
                     <line
@@ -154,8 +155,8 @@ export function ParchmentWallClock({
                 {/* 12 Roman Numerals */}
                 {ROMAN_NUMERALS.map((numeral, index) => {
                   const angle = (index * 30 * Math.PI) / 180;
-                  const x = Math.sin(angle) * numeralRadius;
-                  const y = -Math.cos(angle) * numeralRadius;
+                  const x = Number((Math.sin(angle) * numeralRadius).toFixed(2));
+                  const y = Number((-Math.cos(angle) * numeralRadius).toFixed(2));
                   return (
                     <text
                       key={numeral}

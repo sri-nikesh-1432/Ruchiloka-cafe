@@ -16,6 +16,8 @@ import { reservationsRouter } from './modules/reservations/reservations.routes';
 import { orderingRouter } from './modules/ordering/ordering.routes';
 import { contactRouter } from './modules/contact/contact.routes';
 import { adminRouter } from './modules/admin/admin.routes';
+import { adminAuthRouter, rbacRouter } from './modules/rbac/rbac.routes';
+import { inventoryRouter } from './modules/inventory/inventory.routes';
 import { reviewsRouter } from './modules/reviews/reviews.routes';
 import { galleryRouter } from './modules/gallery/gallery.routes';
 
@@ -111,6 +113,11 @@ export function createApp() {
   app.use('/api', generalLimiter);
   app.use('/api/v1/auth/login', sensitiveLimiter);
   app.use('/api/v1/auth/register', sensitiveLimiter);
+  app.use('/api/v1/admin/auth/login', sensitiveLimiter);
+  app.use('/api/v1/admin/auth/bootstrap-owner', sensitiveLimiter);
+  app.use('/api/v1/admin/auth/forgot-password', sensitiveLimiter);
+  app.use('/api/v1/admin/auth/reset-password', sensitiveLimiter);
+  app.use('/api/v1/admin/invitations/accept', sensitiveLimiter);
   app.use('/api/v1/contact', sensitiveLimiter);
   app.use('/api/v1/reviews', (req, res, next) => {
     if (req.method === 'POST') {
@@ -139,6 +146,9 @@ export function createApp() {
   app.use('/api/v1/contact', contactRouter);
   app.use('/api/v1/reviews', reviewsRouter);
   app.use('/api/v1/gallery', galleryRouter);
+  app.use('/api/v1/admin/auth', adminAuthRouter);
+  app.use('/api/v1/admin/inventory', inventoryRouter);
+  app.use('/api/v1/admin', rbacRouter);
   app.use('/api/v1/admin', adminRouter);
 
   app.use((_req, _res, next) => {
