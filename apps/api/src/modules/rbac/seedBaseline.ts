@@ -189,22 +189,21 @@ export async function seedBaselineDatabase(
         (hasModel(db, 'user', 'findFirst')
           ? await db.user.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true, email: true } })
           : null);
-      const catDesserts = await db.inventoryCategory.findUnique({ where: { slug: 'desserts-delights' } });
-      const catCoffee = await db.inventoryCategory.findUnique({ where: { slug: 'coffee-tea-beverages' } });
-      const catBakery = await db.inventoryCategory.findUnique({ where: { slug: 'bakery-confectionery' } });
-      const catDairy = await db.inventoryCategory.findUnique({ where: { slug: 'dairy-perishables' } });
-      const catPack = await db.inventoryCategory.findUnique({ where: { slug: 'packaging-disposables' } });
+      const catFood = await db.inventoryCategory.findUnique({ where: { slug: 'food-beverages' } });
+      const catNonFood = await db.inventoryCategory.findUnique({ where: { slug: 'non-food' } });
+      const subDesserts = await db.inventoryCategory.findUnique({ where: { slug: 'desserts' } });
+      const subBeverages = await db.inventoryCategory.findUnique({ where: { slug: 'beverages' } });
+      const subDairy = await db.inventoryCategory.findUnique({ where: { slug: 'dairy' } });
+      const subBakery = await db.inventoryCategory.findUnique({ where: { slug: 'bakery' } });
+      const subPack = await db.inventoryCategory.findUnique({ where: { slug: 'packaging-disposables' } });
       const unitPcs = await db.inventoryUnit.findUnique({ where: { code: 'pieces' } });
       const unitKg = await db.inventoryUnit.findUnique({ where: { code: 'kg' } });
       const unitLitres = await db.inventoryUnit.findUnique({ where: { code: 'litres' } });
       const unitPkts = await db.inventoryUnit.findUnique({ where: { code: 'packets' } });
 
       if (
-        catDesserts &&
-        catCoffee &&
-        catBakery &&
-        catDairy &&
-        catPack &&
+        catFood &&
+        catNonFood &&
         unitPcs &&
         unitKg &&
         unitLitres &&
@@ -226,107 +225,128 @@ export async function seedBaselineDatabase(
         const starterItems = [
           {
             name: 'Sitafal Delight',
-            sku: 'RLK-DES-001',
-            categoryId: catDesserts.id,
+            sku: 'RLK-0001',
+            categoryId: catFood.id,
+            subcategoryId: subDesserts?.id ?? null,
+            subcategory: subDesserts?.name ?? 'Desserts',
             productType: 'Signature Dessert',
             companyName: 'Ruchiloka Artisanal Kitchen',
-            brandName: 'Ruchiloka Housemade',
+            brandName: 'Ruchiloka Artisanal Kitchen',
             purchaseCost: 85.0,
             sellingPrice: 165.0,
             openingQuantity: 10,
             currentQuantity: 10,
             minimumStock: 5,
             criticalStock: 2,
+            restockTarget: 15,
             reorderQuantity: 12,
             unitId: unitPcs.id,
-            imageUrl: '/images/gallery/custard-apple-delight.jpg',
+            imageUrl: null,
             storageLocation: 'Display Chiller A1',
           },
           {
             name: 'Coorg Arabica Filter Roast',
-            sku: 'RLK-COF-001',
-            categoryId: catCoffee.id,
+            sku: 'RLK-0002',
+            categoryId: catFood.id,
+            subcategoryId: subBeverages?.id ?? null,
+            subcategory: subBeverages?.name ?? 'Beverages',
             productType: 'Roasted Beans',
             companyName: 'Chikmagalur Estate Roasters',
-            brandName: 'Malnad Gold 80:20',
+            brandName: 'Chikmagalur Estate Roasters',
             purchaseCost: 620.0,
             sellingPrice: 0.0,
             openingQuantity: 8.5,
             currentQuantity: 8.5,
             minimumStock: 4,
             criticalStock: 1.5,
+            restockTarget: 12,
             reorderQuantity: 10,
             unitId: unitKg.id,
-            imageUrl: '/images/hero-coffee-pour.webp',
+            imageUrl: null,
             storageLocation: 'Dry Espresso Bar Rack',
           },
           {
             name: 'Farmhouse Whole Buffalo Milk',
-            sku: 'RLK-DAI-001',
-            categoryId: catDairy.id,
+            sku: 'RLK-0003',
+            categoryId: catFood.id,
+            subcategoryId: subDairy?.id ?? null,
+            subcategory: subDairy?.name ?? 'Dairy',
             productType: 'Fresh Dairy',
             companyName: 'Sangareddy Creamery',
-            brandName: 'Nanda Fresh',
+            brandName: 'Sangareddy Creamery',
             purchaseCost: 68.0,
             sellingPrice: 0.0,
             openingQuantity: 18,
             currentQuantity: 18,
             minimumStock: 10,
             criticalStock: 4,
+            restockTarget: 25,
             reorderQuantity: 20,
             unitId: unitLitres.id,
+            imageUrl: null,
             storageLocation: 'Walk-in Milk Cooler',
           },
           {
             name: 'Brioche Burger Buns',
-            sku: 'RLK-BAK-001',
-            categoryId: catBakery.id,
+            sku: 'RLK-0004',
+            categoryId: catFood.id,
+            subcategoryId: subBakery?.id ?? null,
+            subcategory: subBakery?.name ?? 'Bakery',
             productType: 'Fresh Bakery',
             companyName: 'Hyderabad Artisan Bakehouse',
-            brandName: 'Crumb & Butter',
+            brandName: 'Hyderabad Artisan Bakehouse',
             purchaseCost: 14.0,
             sellingPrice: 0.0,
             openingQuantity: 4,
             currentQuantity: 4,
             minimumStock: 6,
             criticalStock: 2,
+            restockTarget: 24,
             reorderQuantity: 24,
             unitId: unitPcs.id,
-            imageUrl: '/images/gallery/cafe-burger-closeup.jpg',
+            imageUrl: null,
             storageLocation: 'Bakery Shelf B2',
           },
           {
             name: 'Assam Orthodox Loose Tea',
-            sku: 'RLK-TEA-001',
-            categoryId: catCoffee.id,
+            sku: 'RLK-0005',
+            categoryId: catFood.id,
+            subcategoryId: subBeverages?.id ?? null,
+            subcategory: subBeverages?.name ?? 'Beverages',
             productType: 'Tea Leaves',
             companyName: 'Dibrugarh Tea Estates',
-            brandName: 'Brahma Valley',
+            brandName: 'Dibrugarh Tea Estates',
             purchaseCost: 480.0,
             sellingPrice: 0.0,
             openingQuantity: 3,
             currentQuantity: 3,
             minimumStock: 2,
             criticalStock: 1,
+            restockTarget: 6,
             reorderQuantity: 5,
             unitId: unitKg.id,
+            imageUrl: null,
             storageLocation: 'Beverage Dry Store',
           },
           {
             name: 'Double-Wall Kraft Coffee Cups (250ml)',
-            sku: 'RLK-PKG-001',
-            categoryId: catPack.id,
+            sku: 'RLK-0006',
+            categoryId: catNonFood.id,
+            subcategoryId: subPack?.id ?? null,
+            subcategory: subPack?.name ?? 'Packaging & Disposables',
             productType: 'Takeaway Packaging',
             companyName: 'GreenLeaf EcoPack',
-            brandName: 'KraftSip',
+            brandName: 'GreenLeaf EcoPack',
             purchaseCost: 165.0,
             sellingPrice: 0.0,
             openingQuantity: 0,
             currentQuantity: 0,
             minimumStock: 4,
             criticalStock: 1,
+            restockTarget: 12,
             reorderQuantity: 10,
             unitId: unitPkts.id,
+            imageUrl: null,
             storageLocation: 'Dispatch Counter Cabinet',
           },
         ];
@@ -348,6 +368,9 @@ export async function seedBaselineDatabase(
             await db.inventoryStockMovement.create({
               data: {
                 productId: product.id,
+                productNameSnapshot: product.name,
+                companyNameSnapshot: product.companyName,
+                productNumberSnapshot: product.productNumber,
                 movementType: StockMovementType.OPENING_STOCK,
                 previousQuantity: 0,
                 quantityChange: item.openingQuantity,

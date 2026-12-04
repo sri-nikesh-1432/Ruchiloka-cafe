@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertCircle, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { isActiveStaff } from '@/lib/auth/permissions';
@@ -15,10 +15,12 @@ function AdminLoginContent() {
   const searchParams = useSearchParams();
   const { user, refreshAuth, pushToast } = useApp();
 
-  const nextUrl = validateSafeInternalRedirect(searchParams.get('next'), '/admin/dashboard');
+  const rawNext = searchParams.get('next');
+  const nextUrl = validateSafeInternalRedirect(rawNext, '/admin/dashboard');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -36,9 +38,15 @@ function AdminLoginContent() {
 
   useEffect(() => {
     if (isActiveStaff(user)) {
-      router.replace(nextUrl);
+      const isWaiterOnly =
+        user?.staff?.roleSlug === 'waiter' &&
+        !user?.staff?.isSuperAdmin &&
+        !(user?.staff?.permissions ?? []).includes('inventory.adjust');
+      const target =
+        isWaiterOnly && (!rawNext || nextUrl === '/admin/dashboard') ? '/admin/products' : nextUrl;
+      router.replace(target);
     }
-  }, [user, nextUrl, router]);
+  }, [user, nextUrl, rawNext, router]);
 
   useEffect(() => {
     api.adminAuth
@@ -54,10 +62,17 @@ function AdminLoginContent() {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      await api.adminAuth.login({ email: email.trim().toLowerCase(), password });
+      const res = await api.adminAuth.login({ email: email.trim().toLowerCase(), password });
       await refreshAuth();
       pushToast({ title: 'Welcome to Ruchiloka Operations', tone: 'accent' });
-      router.push(nextUrl);
+      const staff = res.user?.staff;
+      const isWaiterOnly =
+        staff?.roleSlug === 'waiter' &&
+        !staff?.isSuperAdmin &&
+        !(staff?.permissions ?? []).includes('inventory.adjust');
+      const target =
+        isWaiterOnly && (!rawNext || nextUrl === '/admin/dashboard') ? '/admin/products' : nextUrl;
+      router.push(target);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -141,16 +156,26 @@ function AdminLoginContent() {
                 Forgot password?
               </Link>
             </div>
-            <input
-              id="admin-password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="mt-1.5 w-full rounded-xl border border-beige-border bg-cream/60 px-4 py-3 text-sm text-dark-brown placeholder:text-coffee-soft focus:border-cognac focus:outline-none"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="admin-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-beige-border bg-cream/60 px-4 py-3 pr-11 text-sm text-dark-brown placeholder:text-coffee-soft focus:border-cognac focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-coffee-muted hover:text-dark-brown"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           <button

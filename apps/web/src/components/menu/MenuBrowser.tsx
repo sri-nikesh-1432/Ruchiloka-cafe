@@ -280,7 +280,7 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
               </h2>
               <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-coffee-muted">
                 {items.length === 0
-                  ? 'Ruchiloka Café updates its dishes and pricing directly from our kitchen administration portal so every item stays authentic.'
+                  ? 'Fresh dishes for this section are being updated for today’s service. Please explore our other café offerings.'
                   : 'Try clearing your search term or dietary filter to view all dishes in this category.'}
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -296,14 +296,6 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
                   >
                     Reset Filters
                   </button>
-                )}
-                {user?.role === 'ADMIN' && (
-                  <Link
-                    href="/admin"
-                    className="rounded-full border border-cognac bg-cognac-light/30 px-6 py-3 text-xs font-semibold uppercase tracking-wider text-dark-brown"
-                  >
-                    Add Dishes in Admin Dashboard
-                  </Link>
                 )}
               </div>
             </div>

@@ -1,16 +1,88 @@
 export type InventoryStockHealth = 'HEALTHY' | 'LOW' | 'CRITICAL' | 'OUT_OF_STOCK';
 
+export type CategoryGroupKind = 'FOOD_BEVERAGES' | 'NON_FOOD' | 'CUSTOM';
+
 export const ADJUSTMENT_REASON_OPTIONS = [
-  { code: 'NEW_PURCHASE', label: 'New purchase', defaultDirection: 'INCREASE' },
-  { code: 'STOCK_RECEIVED', label: 'Stock received', defaultDirection: 'INCREASE' },
-  { code: 'DAMAGED_PRODUCTS', label: 'Damaged products', defaultDirection: 'DECREASE' },
-  { code: 'EXPIRED_PRODUCTS', label: 'Expired products', defaultDirection: 'DECREASE' },
-  { code: 'WASTAGE', label: 'Wastage / spoilage', defaultDirection: 'DECREASE' },
-  { code: 'INTERNAL_CONSUMPTION', label: 'Internal consumption', defaultDirection: 'DECREASE' },
-  { code: 'CUSTOMER_RETURN', label: 'Customer return', defaultDirection: 'INCREASE' },
-  { code: 'PHYSICAL_STOCK_CORRECTION', label: 'Physical stock correction', defaultDirection: 'ANY' },
-  { code: 'MANUAL_CORRECTION', label: 'Manual correction', defaultDirection: 'ANY' },
-  { code: 'OTHER', label: 'Other', defaultDirection: 'ANY' },
+  {
+    code: 'NEW_PURCHASE',
+    label: 'New purchase',
+    description: 'Record purchase activity cleanly without silently adding unreceived stock.',
+    defaultDirection: 'ANY',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'STOCK_RECEIVED',
+    label: 'Stock received',
+    description: 'Increase usable inventory after physical delivery checks out.',
+    defaultDirection: 'INCREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'DAMAGED_PRODUCTS',
+    label: 'Damaged products',
+    description: 'Remove torn, broken, or crushed items from usable stock.',
+    defaultDirection: 'DECREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'EXPIRED_PRODUCTS',
+    label: 'Expired products',
+    description: 'Write off expired or past-use-by café supplies safely.',
+    defaultDirection: 'DECREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'WASTAGE',
+    label: 'Wastage / spoilage',
+    description: 'Record spilled, spoiled, or discarded ingredients during service.',
+    defaultDirection: 'DECREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'INTERNAL_CONSUMPTION',
+    label: 'Internal consumption',
+    description: 'Log supplies consumed inside the kitchen, bar, or cleaning rounds.',
+    defaultDirection: 'DECREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'CUSTOMER_RETURN',
+    label: 'Customer return',
+    description: 'Return sealed/usable items to stock, or divert opened goods to wastage/damage.',
+    defaultDirection: 'INCREASE',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'PHYSICAL_STOCK_CORRECTION',
+    label: 'Physical stock correction',
+    description: 'Enter actual shelf count and let Ruchiloka compute the exact difference.',
+    defaultDirection: 'ANY',
+    requiresExplanation: false,
+    isSystem: true,
+  },
+  {
+    code: 'MANUAL_CORRECTION',
+    label: 'Manual correction',
+    description: 'Authorized adjustment with a mandatory short explanation for the audit log.',
+    defaultDirection: 'ANY',
+    requiresExplanation: true,
+    isSystem: true,
+  },
+  {
+    code: 'OTHER',
+    label: 'Other',
+    description: 'Any special inventory adjustment with a brief note explaining why.',
+    defaultDirection: 'ANY',
+    requiresExplanation: true,
+    isSystem: true,
+  },
 ] as const;
 
 export type AdjustmentReasonCode = (typeof ADJUSTMENT_REASON_OPTIONS)[number]['code'];
@@ -26,50 +98,72 @@ export const DEFAULT_INVENTORY_UNITS = [
   { code: 'ml', name: 'Millilitres', abbreviation: 'ml', allowDecimal: true, isSystem: true },
 ] as const;
 
-export const DEFAULT_INVENTORY_CATEGORIES = [
+export interface PrimaryCategorySeedNode {
+  slug: string;
+  name: string;
+  description: string;
+  groupKind: CategoryGroupKind;
+  displayOrder: number;
+  subcategories: Array<{
+    slug: string;
+    name: string;
+    description: string;
+    displayOrder: number;
+  }>;
+}
+
+export const PRIMARY_CATEGORY_TREE: PrimaryCategorySeedNode[] = [
   {
-    slug: 'desserts-delights',
-    name: 'Desserts & Delights',
-    description: 'Signature café sweets, kulfis, artisanal pastries, and seasonal delights.',
+    slug: 'food-beverages',
+    name: 'Food & Beverages',
+    description: 'All culinary ingredients, fresh dairy, tiffin essentials, coffee beans, desserts, and snacks.',
+    groupKind: 'FOOD_BEVERAGES',
     displayOrder: 1,
+    subcategories: [
+      { slug: 'desserts', name: 'Desserts', description: 'Sitafal Delight, kulfis, artisanal pastries, and sweet treats.', displayOrder: 1 },
+      { slug: 'dairy', name: 'Dairy', description: 'Fresh milk, curd, ghee, butter, paneer, and whipped cream.', displayOrder: 2 },
+      { slug: 'beverages', name: 'Beverages', description: 'Filter coffee beans, espresso roasts, chai leaves, and flavoured syrups.', displayOrder: 3 },
+      { slug: 'snacks', name: 'Snacks', description: 'Chips, fries, burger patties, savoury sides, and ready bites.', displayOrder: 4 },
+      { slug: 'bakery', name: 'Bakery', description: 'Burger buns, pizza bases, loaves, croissants, and rusks.', displayOrder: 5 },
+      { slug: 'ingredients', name: 'Ingredients', description: 'Sugar, cocoa, syrups, sauces, spices, and cooking oils.', displayOrder: 6 },
+      { slug: 'raw-materials', name: 'Raw Materials', description: 'Rice, urad dal, flours, coffee green beans, and bulk grains.', displayOrder: 7 },
+      { slug: 'packaged-food', name: 'Packaged Food', description: 'Bottled water, coolers, tins, and sealed retail foods.', displayOrder: 8 },
+      { slug: 'other-food-products', name: 'Other Food Products', description: 'Seasonal or specialty café culinary stock.', displayOrder: 9 },
+    ],
   },
   {
-    slug: 'coffee-tea-beverages',
-    name: 'Coffee, Tea & Beverages',
-    description: 'Filter coffee roasts, espresso beans, Assam tea leaves, syrups, and cocoa.',
+    slug: 'non-food',
+    name: 'Non-Food',
+    description: 'Cleaning liquids, guest hygiene essentials, serving tissues, takeaway boxes, and kitchen tools.',
+    groupKind: 'NON_FOOD',
     displayOrder: 2,
+    subcategories: [
+      { slug: 'cleaning-supplies', name: 'Cleaning Supplies', description: 'Lizol, floor cleaners, dishwashing liquids, and cleaning tissues.', displayOrder: 1 },
+      { slug: 'hygiene', name: 'Hygiene', description: 'Handwash, sanitizers, hairnets, and personal hygiene refills.', displayOrder: 2 },
+      { slug: 'packaging-disposables', name: 'Packaging & Disposables', description: 'Customer serving tissues, coffee cups, lids, and takeaway boxes.', displayOrder: 3 },
+      { slug: 'kitchen-supplies', name: 'Kitchen Supplies', description: 'Gloves, parchment sheets, foils, and prep station consumables.', displayOrder: 4 },
+      { slug: 'maintenance', name: 'Maintenance', description: 'Descalers, filter cartridges, bulbs, and minor upkeep supplies.', displayOrder: 5 },
+      { slug: 'operational-supplies', name: 'Operational Supplies', description: 'Billing paper rolls, order pads, markers, and service station items.', displayOrder: 6 },
+      { slug: 'other-non-food-products', name: 'Other Non-Food Products', description: 'General café non-edible supplies.', displayOrder: 7 },
+    ],
   },
-  {
-    slug: 'dairy-perishables',
-    name: 'Dairy & Perishables',
-    description: 'Fresh farm milk, curd, ghee, paneer, butter, and whipped cream.',
-    displayOrder: 3,
-  },
-  {
-    slug: 'dry-pantry-grains',
-    name: 'Dry Pantry & Grains',
-    description: 'Rice, urad dal, flours, spices, cold-pressed oils, and dry condiments.',
-    displayOrder: 4,
-  },
-  {
-    slug: 'bakery-confectionery',
-    name: 'Bakery & Confectionery',
-    description: 'Burger buns, artisan loaves, pizza bases, croissants, and cookies.',
-    displayOrder: 5,
-  },
-  {
-    slug: 'packaged-drinks',
-    name: 'Packaged Drinks & Waters',
-    description: 'Chilled bottled waters, tonics, cold coffees, and craft coolers.',
-    displayOrder: 6,
-  },
-  {
-    slug: 'packaging-disposables',
-    name: 'Packaging & Takeaway',
-    description: 'Eco paper cups, parcel containers, napkins, lids, and stirrers.',
-    displayOrder: 7,
-  },
-] as const;
+];
+
+// Backward-compatible flat export aligned with Food & Beverages / Non-Food subcategories
+export const DEFAULT_INVENTORY_CATEGORIES = PRIMARY_CATEGORY_TREE.map((cat) => ({
+  slug: cat.slug,
+  name: cat.name,
+  description: cat.description,
+  displayOrder: cat.displayOrder,
+}));
+
+export function normalizeMatchKey(value: string | null | undefined): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
  * Exact integer-scaled fixed-point arithmetic (1 INR = 100 paise, 1 Qty Unit = 1000 milli-units)
@@ -139,17 +233,56 @@ export function formatStockQuantity(quantity: number | string, unitAbbr?: string
   return unitAbbr ? `${display} ${unitAbbr}` : display;
 }
 
+/**
+ * Derives a consistent default critical threshold when the owner has not explicitly configured one:
+ * ~40% of minimumStock (at least 1 unit when minimumStock > 1, or 0 when minimumStock <= 1).
+ */
+export function resolveCriticalThreshold(
+  minStock: number | string,
+  explicitCriticalStock?: number | string | null
+): number {
+  if (explicitCriticalStock !== null && explicitCriticalStock !== undefined) {
+    const crit = fromMilliUnits(toMilliUnits(explicitCriticalStock));
+    if (crit > 0) return crit;
+  }
+  const min = fromMilliUnits(toMilliUnits(minStock));
+  if (min <= 1) return 0;
+  return Math.max(1, Math.floor(min * 0.4));
+}
+
 export function computeStockHealth(
   currentQty: number | string,
   minStock: number | string,
-  criticalStock: number | string
+  criticalStock?: number | string | null
 ): InventoryStockHealth {
   const cur = toMilliUnits(currentQty);
   const min = toMilliUnits(minStock);
-  const crit = toMilliUnits(criticalStock);
+  const crit =
+    criticalStock === null || criticalStock === undefined
+      ? toMilliUnits(resolveCriticalThreshold(minStock, null))
+      : toMilliUnits(criticalStock);
 
   if (cur <= 0) return 'OUT_OF_STOCK';
   if (crit > 0 && cur <= crit) return 'CRITICAL';
   if (cur <= min) return 'LOW';
   return 'HEALTHY';
+}
+
+/**
+ * Computes suggested purchase recommendation = max(0, (restockTarget || minStock) - currentQty - pendingOrderedQty).
+ */
+export function computeSuggestedPurchaseQty(params: {
+  currentQty: number | string;
+  minStock: number | string;
+  restockTarget?: number | string | null;
+  pendingOrderedQty?: number | string | null;
+}): number {
+  const target =
+    params.restockTarget !== null && params.restockTarget !== undefined && toMilliUnits(params.restockTarget) > 0
+      ? toMilliUnits(params.restockTarget)
+      : toMilliUnits(params.minStock);
+  const current = Math.max(0, toMilliUnits(params.currentQty));
+  const pending = Math.max(0, toMilliUnits(params.pendingOrderedQty ?? 0));
+  const needed = target - current - pending;
+  return needed > 0 ? fromMilliUnits(needed) : 0;
 }

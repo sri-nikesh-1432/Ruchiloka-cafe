@@ -1,5 +1,5 @@
 import type { PermissionKey } from './rbac';
-import type { InventoryStockHealth } from './inventory';
+import type { CategoryGroupKind, InventoryStockHealth } from './inventory';
 import type {
   AlertStatus,
   BulkUploadMode,
@@ -82,8 +82,14 @@ export interface InventoryCategoryDto {
   slug: string;
   name: string;
   description: string | null;
+  parentId: string | null;
+  parentName: string | null;
+  groupKind: CategoryGroupKind;
+  isActive: boolean;
+  isSystem: boolean;
   displayOrder: number;
   productCount?: number;
+  subcategories?: InventoryCategoryDto[];
 }
 
 export interface InventoryUnitDto {
@@ -95,16 +101,30 @@ export interface InventoryUnitDto {
   isSystem: boolean;
 }
 
+export interface AdjustmentReasonDto {
+  id: string;
+  code: string;
+  label: string;
+  description: string | null;
+  defaultDirection: 'INCREASE' | 'DECREASE' | 'ANY';
+  requiresExplanation: boolean;
+  isSystem: boolean;
+  isActive: boolean;
+  displayOrder: number;
+}
+
 export interface InventoryProductDto {
   id: string;
+  productNumber: number;
   name: string;
   sku: string;
   barcode: string | null;
   description: string | null;
-  imageUrl: string | null;
   categoryId: string;
   categoryName: string;
   categorySlug: string;
+  categoryGroupKind: CategoryGroupKind;
+  subcategoryId: string | null;
   subcategory: string | null;
   productType: string | null;
   isActive: boolean;
@@ -127,6 +147,7 @@ export interface InventoryProductDto {
   currentQuantity: number | null;
   minimumStock: number;
   criticalStock: number;
+  restockTarget: number | null;
   maximumStock: number | null;
   reorderQuantity: number;
   unitId: string;
@@ -166,8 +187,13 @@ export interface InventoryBatchDto {
 export interface StockMovementDto {
   id: string;
   productId: string;
+  productNumber: number;
   productName: string;
+  companyName: string;
   productSku: string;
+  categoryName: string;
+  categoryGroupKind: CategoryGroupKind;
+  subcategoryName: string | null;
   unitAbbreviation: string;
   movementType: StockMovementType;
   previousQuantity: number;
@@ -187,13 +213,18 @@ export interface StockMovementDto {
 export interface StockAlertDto {
   id: string;
   productId: string;
+  productNumber: number;
   productName: string;
+  companyName: string;
   productSku: string;
   categoryName: string;
+  categoryGroupKind: CategoryGroupKind;
+  subcategoryName: string | null;
   unitAbbreviation: string;
   currentQuantity: number;
   minimumStock: number;
   criticalStock: number;
+  restockTarget: number | null;
   reorderQuantity: number;
   supplierId: string | null;
   supplierName: string | null;
@@ -209,20 +240,35 @@ export interface StockAlertDto {
   createdAt: string;
 }
 
+export interface BulkUploadCandidateDto {
+  productId: string;
+  productNumber: number;
+  name: string;
+  companyName: string;
+  unitAbbreviation: string;
+  currentQuantity: number;
+}
+
 export interface BulkUploadRowPreviewDto {
   id: string;
   rowNumber: number;
   rawSku: string | null;
   rawName: string | null;
+  rawCompany: string | null;
+  rawCategory: string | null;
+  rawSubcategory: string | null;
   matchedProductId: string | null;
+  matchedProductNumber: number | null;
   matchedProductName: string | null;
+  matchedCompanyName: string | null;
   unitAbbreviation: string | null;
   existingQuantity: number | null;
   uploadedQuantity: number | null;
   proposedQuantity: number | null;
   deltaQuantity: number | null;
   proposedHealth: InventoryStockHealth | null;
-  matchStatus: 'MATCHED' | 'UNMATCHED' | 'DUPLICATE_SKU' | 'INVALID';
+  matchStatus: 'MATCHED' | 'NEW_PRODUCT' | 'AMBIGUOUS' | 'DUPLICATE_ROW' | 'UNMATCHED' | 'DUPLICATE_SKU' | 'INVALID';
+  candidates: BulkUploadCandidateDto[];
   validationError: string | null;
   applied: boolean;
   rawRow: Record<string, unknown>;
@@ -237,6 +283,8 @@ export interface BulkUploadRecordDto {
   totalRows: number;
   matchedRows: number;
   unmatchedRows: number;
+  newProductsCount: number;
+  ambiguousRowsCount: number;
   invalidRows: number;
   duplicateSkuRows: number;
   successfulRows: number;
@@ -270,33 +318,99 @@ export interface SupplierDto {
 export interface PurchaseItemDto {
   id: string;
   productId: string;
+  productNumber: number;
   productName: string;
+  companyName: string;
   productSku: string;
+  categoryGroupKind: CategoryGroupKind;
+  categoryName: string;
+  subcategoryName: string | null;
   unitAbbreviation: string;
   quantity: number;
+  receivedQuantity: number;
+  rejectedQuantity: number;
+  remainingQuantity: number;
   unitCost: number | null;
   lineTotal: number | null;
   batchNumber: string | null;
   manufacturingDate: string | null;
   expiryDate: string | null;
+  notes: string | null;
+}
+
+export interface PurchaseReceiptItemDto {
+  id: string;
+  purchaseItemId: string;
+  productId: string;
+  productNumber: number;
+  productName: string;
+  companyName: string;
+  unitAbbreviation: string;
+  quantityReceived: number;
+  quantityRejected: number;
+  rejectionReason: string | null;
+  unitCost: number | null;
+}
+
+export interface PurchaseReceiptDto {
+  id: string;
+  receiptNumber: string;
+  notes: string | null;
+  receivedByEmail: string;
+  receivedAt: string;
+  items: PurchaseReceiptItemDto[];
 }
 
 export interface PurchaseDto {
   id: string;
   purchaseNumber: string;
-  supplierId: string;
-  supplierName: string;
-  supplierCompany: string;
+  purchaseTitle: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  supplierCompany: string | null;
   invoiceNumber: string | null;
   purchaseDate: string;
   status: PurchaseStatus;
   totalAmount: number | null;
   notes: string | null;
   createdByEmail: string;
+  confirmedByEmail: string | null;
+  confirmedAt: string | null;
+  orderedByEmail: string | null;
+  orderedAt: string | null;
   receivedByEmail: string | null;
   receivedAt: string | null;
+  cancelledByEmail: string | null;
+  cancelledAt: string | null;
   createdAt: string;
   items: PurchaseItemDto[];
+  receipts: PurchaseReceiptDto[];
+}
+
+export interface PurchaseListSuggestionDto {
+  productId: string;
+  productNumber: number;
+  productName: string;
+  companyName: string;
+  categoryId: string;
+  categoryName: string;
+  categoryGroupKind: CategoryGroupKind;
+  subcategoryId: string | null;
+  subcategoryName: string | null;
+  unitId: string;
+  unitAbbreviation: string;
+  currentQuantity: number;
+  minimumStock: number;
+  criticalStock: number;
+  restockTarget: number | null;
+  pendingOrderedQuantity: number;
+  suggestedQuantity: number;
+  estimatedUnitCost: number | null;
+  estimatedLineTotal: number | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  stockHealth: InventoryStockHealth;
+  priority: 'OUT_OF_STOCK' | 'CRITICAL' | 'LOW';
 }
 
 export interface InventorySettingsDto {
@@ -311,6 +425,29 @@ export interface InventorySettingsDto {
   updatedAt: string;
 }
 
+export interface CategoryHealthSummaryDto {
+  categoryId: string;
+  name: string;
+  slug: string;
+  groupKind: CategoryGroupKind;
+  totalProducts: number;
+  healthyCount: number;
+  lowStockCount: number;
+  criticalStockCount: number;
+  outOfStockCount: number;
+}
+
+export interface UsageInsightItemDto {
+  productId: string;
+  productNumber: number;
+  productName: string;
+  companyName: string;
+  unitAbbreviation: string;
+  totalDecreased: number;
+  decreaseEventsCount: number;
+  lastMovementAt: string | null;
+}
+
 export interface InventoryOverviewDto {
   kpis: {
     totalProducts: number;
@@ -323,9 +460,15 @@ export interface InventoryOverviewDto {
     criticalStockCount: number;
     outOfStockCount: number;
     expiringSoonCount: number;
+    expiredCount: number;
     activeAlertsCount: number;
+    pendingDeliveriesCount: number;
   };
+  categorySummaries: CategoryHealthSummaryDto[];
   productsNeedingReplenishment: InventoryProductDto[];
+  pendingDeliveries: PurchaseDto[];
+  fastMovingProducts: UsageInsightItemDto[];
+  slowMovingProducts: InventoryProductDto[];
   recentMovements: StockMovementDto[];
   recentUploads: BulkUploadRecordDto[];
   recentProducts: InventoryProductDto[];

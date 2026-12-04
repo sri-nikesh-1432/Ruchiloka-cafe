@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, Menu, ShoppingBag, User, X, ShieldCheck } from 'lucide-react';
+import { ChevronDown, Menu, ShoppingBag, User, X } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { ToranBorderStrip } from '@/components/brand/TraditionalOrnaments';
 import { useApp } from '@/context/AppContext';
@@ -174,16 +174,6 @@ export function Navbar() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {(user?.role === 'ADMIN' || user?.staff?.status === 'ACTIVE') && (
-              <Link
-                href="/admin/dashboard"
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-beige-border bg-beige px-3 py-1.5 text-xs font-semibold tracking-wide text-coffee transition-colors hover:border-cognac hover:text-cognac"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-cognac" />
-                Portal
-              </Link>
-            )}
-
             <Link
               href={user ? '/profile' : '/login'}
               className="hidden sm:inline-flex items-center gap-2 rounded-full border border-beige-border bg-ivory px-4 py-2 text-xs font-semibold tracking-wider text-dark-brown shadow-xs transition-all hover:border-cognac hover:text-cognac"
@@ -274,16 +264,6 @@ export function Navbar() {
                   {user ? 'Profile' : 'Sign In'}
                 </Link>
               </div>
-
-              {(user?.role === 'ADMIN' || user?.staff?.status === 'ACTIVE') && (
-                <Link
-                  href="/admin/dashboard"
-                  className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-cognac/30 bg-cognac-light/30 px-4 py-3 text-sm font-semibold text-coffee"
-                >
-                  <ShieldCheck className="h-4 w-4 text-cognac" />
-                  Staff &amp; Inventory Portal
-                </Link>
-              )}
             </nav>
           </motion.div>
         )}

@@ -3,10 +3,13 @@ import {
   ALL_PERMISSION_KEYS,
   computeEffectivePermissions,
   computeStockHealth,
+  computeSuggestedPurchaseQty,
   computeValuationInr,
   formatMoneyInr,
   fromPaise,
   hasPermission,
+  normalizeMatchKey,
+  resolveCriticalThreshold,
   sumMoneyInr,
   toPaise,
 } from '../src';
@@ -60,5 +63,19 @@ describe('Shared RBAC & Inventory Fixed-Point Math', () => {
     expect(computeStockHealth(5, 5, 2)).toBe('LOW');
     expect(computeStockHealth(3, 5, 2)).toBe('LOW');
     expect(computeStockHealth(10, 5, 2)).toBe('HEALTHY');
+    // Automatic critical threshold default derived cleanly when not configured
+    expect(resolveCriticalThreshold(10, null)).toBe(4);
+    expect(computeStockHealth(4, 10, null)).toBe('CRITICAL');
+    expect(computeStockHealth(5, 10, null)).toBe('LOW');
+  });
+
+  it('computes purchase suggestions using restock target minus current stock and pending deliveries', () => {
+    expect(
+      computeSuggestedPurchaseQty({ currentQty: 3, minStock: 10, restockTarget: 15, pendingOrderedQty: 5 })
+    ).toBe(7);
+    expect(
+      computeSuggestedPurchaseQty({ currentQty: 12, minStock: 10, restockTarget: null, pendingOrderedQty: 0 })
+    ).toBe(0);
+    expect(normalizeMatchKey('Amul  Full-Cream! ')).toBe('amul full cream');
   });
 });

@@ -53,8 +53,17 @@ export type StockAlertType = z.infer<typeof StockAlertTypeSchema>;
 export const AlertStatusSchema = z.enum(['ACTIVE', 'REVIEWED', 'RESOLVED']);
 export type AlertStatus = z.infer<typeof AlertStatusSchema>;
 
-export const PurchaseStatusSchema = z.enum(['DRAFT', 'RECEIVED', 'CANCELLED']);
+export const PurchaseStatusSchema = z.enum([
+  'DRAFT',
+  'CONFIRMED',
+  'ORDERED',
+  'PARTIALLY_RECEIVED',
+  'RECEIVED',
+  'CANCELLED',
+]);
 export type PurchaseStatus = z.infer<typeof PurchaseStatusSchema>;
+
+export const CategoryGroupKindSchema = z.enum(['FOOD_BEVERAGES', 'NON_FOOD', 'CUSTOM']);
 
 // ---------------------------------------------------------------------------
 // Auth Onboarding & Password Reset
@@ -169,9 +178,21 @@ const NonNegativeQty = z.coerce
   .transform((v) => Number(v.toFixed(3)));
 
 export const CreateInventoryCategorySchema = z.object({
-  name: z.string().trim().min(2).max(80),
+  name: z.string().trim().min(2, 'Category name is required').max(80),
   description: z.string().trim().max(300).optional().or(z.literal('')),
+  parentId: z.string().uuid().optional().nullable().or(z.literal('')),
+  groupKind: CategoryGroupKindSchema.optional(),
 });
+
+export const UpdateInventoryCategorySchema = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    description: z.string().trim().max(300).optional().nullable().or(z.literal('')),
+    isActive: z.boolean().optional(),
+    parentId: z.string().uuid().optional().nullable(),
+    moveProductsToCategoryId: z.string().uuid().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, 'Provide at least one category field to update');
 
 export const CreateInventoryUnitSchema = z.object({
   code: z
@@ -189,31 +210,34 @@ export const CreateInventoryProductSchema = z.object({
   sku: z
     .string()
     .trim()
-    .min(2, 'SKU is required')
     .max(64)
-    .transform((s) => s.toUpperCase()),
+    .transform((s) => s.toUpperCase())
+    .optional()
+    .or(z.literal('')),
   barcode: z.string().trim().max(80).optional().or(z.literal('')).nullable(),
   description: z.string().trim().max(1000).optional().or(z.literal('')).nullable(),
   imageUrl: z.string().trim().max(2000).optional().or(z.literal('')).nullable(),
-  categoryId: z.string().uuid('Select a valid category'),
+  categoryId: z.string().uuid('Select a primary category'),
+  subcategoryId: z.string().uuid().optional().nullable().or(z.literal('')),
   subcategory: z.string().trim().max(80).optional().or(z.literal('')).nullable(),
   productType: z.string().trim().max(80).optional().or(z.literal('')).nullable(),
   isActive: z.boolean().default(true),
 
   companyName: z.string().trim().min(1, 'Company name is required').max(120),
-  brandName: z.string().trim().min(1, 'Brand name is required').max(120),
+  brandName: z.string().trim().max(120).optional().or(z.literal('')),
   variant: z.string().trim().max(80).optional().or(z.literal('')).nullable(),
   manufacturerRef: z.string().trim().max(100).optional().or(z.literal('')).nullable(),
 
-  purchaseCost: NonNegativeMoney,
-  sellingPrice: NonNegativeMoney,
+  purchaseCost: NonNegativeMoney.default(0),
+  sellingPrice: NonNegativeMoney.default(0),
   lastPurchasePrice: NonNegativeMoney.optional().nullable(),
   taxRatePercent: z.coerce.number().min(0).max(100).default(0),
 
-  openingQuantity: NonNegativeQty,
+  openingQuantity: NonNegativeQty.default(0),
   currentQuantity: NonNegativeQty.optional(),
   minimumStock: NonNegativeQty.default(5),
-  criticalStock: NonNegativeQty.default(2),
+  criticalStock: NonNegativeQty.optional().nullable(),
+  restockTarget: NonNegativeQty.optional().nullable(),
   maximumStock: NonNegativeQty.optional().nullable(),
   reorderQuantity: NonNegativeQty.default(10),
   unitId: z.string().uuid('Select a valid unit'),
@@ -234,7 +258,6 @@ export const UpdateInventoryProductSchema = z
     sku: z
       .string()
       .trim()
-      .min(2)
       .max(64)
       .transform((s) => s.toUpperCase())
       .optional(),
@@ -242,12 +265,13 @@ export const UpdateInventoryProductSchema = z
     description: z.string().trim().max(1000).optional().nullable(),
     imageUrl: z.string().trim().max(2000).optional().nullable().or(z.literal('')),
     categoryId: z.string().uuid().optional(),
+    subcategoryId: z.string().uuid().optional().nullable().or(z.literal('')),
     subcategory: z.string().trim().max(80).optional().nullable(),
     productType: z.string().trim().max(80).optional().nullable(),
     isActive: z.boolean().optional(),
 
     companyName: z.string().trim().min(1).max(120).optional(),
-    brandName: z.string().trim().min(1).max(120).optional(),
+    brandName: z.string().trim().max(120).optional(),
     variant: z.string().trim().max(80).optional().nullable(),
     manufacturerRef: z.string().trim().max(100).optional().nullable(),
 
@@ -256,7 +280,8 @@ export const UpdateInventoryProductSchema = z
     taxRatePercent: z.coerce.number().min(0).max(100).optional(),
 
     minimumStock: NonNegativeQty.optional(),
-    criticalStock: NonNegativeQty.optional(),
+    criticalStock: NonNegativeQty.optional().nullable(),
+    restockTarget: NonNegativeQty.optional().nullable(),
     maximumStock: NonNegativeQty.optional().nullable(),
     reorderQuantity: NonNegativeQty.optional(),
     unitId: z.string().uuid().optional(),
@@ -276,19 +301,34 @@ export const ManualStockAdjustmentSchema = z.object({
     .max(1000000)
     .transform((v) => Number(v.toFixed(3))),
   expectedVersion: z.coerce.number().int().positive('Version lock token is required'),
-  reasonCode: AdjustmentReasonCodeSchema,
+  reasonCode: z.string().trim().min(1, 'Select a reason for this adjustment').max(80),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  isReusableReturn: z.boolean().optional(),
+});
+
+export const CreateAdjustmentReasonSchema = z.object({
+  label: z.string().trim().min(2, 'Reason label is required').max(80),
+  description: z.string().trim().max(240).optional().or(z.literal('')),
+  defaultDirection: z.enum(['INCREASE', 'DECREASE', 'ANY']).default('ANY'),
+  requiresExplanation: z.boolean().default(false),
 });
 
 export const ReviewAlertSchema = z.object({
   reviewNote: z.string().trim().max(400).optional().or(z.literal('')),
 });
 
+export const BulkRowResolutionSchema = z.object({
+  action: z.enum(['USE_EXISTING', 'CREATE_NEW', 'SKIP']),
+  productId: z.string().uuid().optional(),
+});
+
 export const BulkUploadConfirmSchema = z.object({
   uploadId: z.string().uuid(),
-  createMissingProducts: z.boolean().default(false),
+  createMissingProducts: z.boolean().default(true),
   defaultCategoryId: z.string().uuid().optional(),
+  defaultSubcategoryId: z.string().uuid().optional(),
   defaultUnitId: z.string().uuid().optional(),
+  resolutions: z.record(z.string().uuid(), BulkRowResolutionSchema).optional(),
 });
 
 export const CreateSupplierSchema = z.object({
@@ -309,23 +349,50 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().refine(
 );
 
 export const CreatePurchaseSchema = z.object({
-  supplierId: z.string().uuid('Select a supplier'),
+  purchaseTitle: z.string().trim().max(140).optional().or(z.literal('')),
+  supplierId: z.string().uuid('Select a supplier').optional().nullable().or(z.literal('')),
   invoiceNumber: z.string().trim().max(80).optional().or(z.literal('')),
-  purchaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
-  status: z.enum(['DRAFT', 'RECEIVED']).default('DRAFT'),
+  purchaseDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format')
+    .optional(),
+  status: z.enum(['DRAFT', 'CONFIRMED', 'ORDERED', 'RECEIVED']).default('CONFIRMED'),
   notes: z.string().trim().max(600).optional().or(z.literal('')),
   items: z
     .array(
       z.object({
         productId: z.string().uuid(),
         quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1000000),
-        unitCost: NonNegativeMoney,
+        unitCost: NonNegativeMoney.optional(),
         batchNumber: z.string().trim().max(80).optional().or(z.literal('')),
         manufacturingDate: z.string().optional().or(z.literal('')),
         expiryDate: z.string().optional().or(z.literal('')),
+        notes: z.string().trim().max(300).optional().or(z.literal('')),
       })
     )
     .min(1, 'Add at least one item to the purchase'),
+});
+
+export const UpdatePurchaseStatusSchema = z.object({
+  status: z.enum(['CONFIRMED', 'ORDERED', 'CANCELLED']),
+  notes: z.string().trim().max(400).optional().or(z.literal('')),
+});
+
+export const ReceivePurchaseStockSchema = z.object({
+  idempotencyKey: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  items: z
+    .array(
+      z.object({
+        purchaseItemId: z.string().uuid(),
+        quantityReceived: NonNegativeQty.default(0),
+        quantityRejected: NonNegativeQty.default(0),
+        rejectionReason: z.string().trim().max(240).optional().or(z.literal('')),
+        unitCost: NonNegativeMoney.optional(),
+        expiryDate: z.string().optional().or(z.literal('')),
+      })
+    )
+    .min(1, 'Enter at least one received or rejected item quantity'),
 });
 
 export const UpdateInventorySettingsSchema = z.object({

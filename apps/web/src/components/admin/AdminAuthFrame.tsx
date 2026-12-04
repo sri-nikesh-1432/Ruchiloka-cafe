@@ -40,7 +40,7 @@ export function AdminAuthFrame({
             </span>
           </div>
 
-          <div className="relative overflow-hidden rounded-[2rem] border border-beige-dark/80 bg-ivory p-7 sm:p-9 shadow-editorial">
+          <div className="relative overflow-hidden rounded-[2rem] glass-modal p-7 sm:p-9">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-[6px] rounded-[26px] border border-beige-border/55"

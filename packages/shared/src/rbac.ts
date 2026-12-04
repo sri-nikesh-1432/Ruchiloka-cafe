@@ -215,6 +215,37 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
     permissions: [...ALL_PERMISSION_KEYS],
   },
   {
+    slug: 'admin',
+    name: 'Admin',
+    description:
+      'Broad operational & category control across products, stockroom, purchases, uploads, history, reports, and configurable staff permissions.',
+    isSystem: true,
+    isSuperAdmin: false,
+    permissions: [
+      'inventory.view',
+      'inventory.create',
+      'inventory.edit',
+      'inventory.archive',
+      'inventory.adjust',
+      'inventory.upload',
+      'inventory.upload.approve',
+      'inventory.cost.view',
+      'inventory.alerts.review',
+      'inventory.history.view',
+      'inventory.suppliers.view',
+      'inventory.suppliers.manage',
+      'inventory.purchases.manage',
+      'inventory.reports.view',
+      'staff.view',
+      'roles.view',
+      'cafe.menu.manage',
+      'cafe.reservations.manage',
+      'cafe.reviews.moderate',
+      'cafe.gallery.manage',
+      'settings.view',
+    ],
+  },
+  {
     slug: 'manager',
     name: 'Manager',
     description:
@@ -261,7 +292,7 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
   },
   {
     slug: 'waiter',
-    name: 'Waiter',
+    name: 'Waiter / Service Staff',
     description:
       'Floor staff read-only visibility into product availability and table reservations without purchase costs or stock mutation privileges.',
     isSystem: true,

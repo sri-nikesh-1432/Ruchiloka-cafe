@@ -146,6 +146,17 @@ export function createMockPrisma() {
       findFirst: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      upsert: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    inventoryAdjustmentReason: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
       upsert: vi.fn(),
       count: vi.fn().mockResolvedValue(0),
     },
@@ -180,6 +191,19 @@ export function createMockPrisma() {
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn(),
       update: vi.fn(),
+    },
+    inventoryPurchaseItem: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      update: vi.fn(),
+    },
+    inventoryPurchaseReceipt: {
+      findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+    },
+    inventoryPurchaseReceiptItem: {
+      create: vi.fn(),
     },
     inventoryUpload: {
       findUnique: vi.fn(),

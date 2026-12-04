@@ -38,6 +38,7 @@ import {
   listPermissionsCatalog,
   listStaffAndInvitations,
   resendStaffInvitation,
+  syncCatalogV2IfNeeded,
   updateRoleDefinition,
   updateStaffMemberRecord,
   verifyInvitationToken,
@@ -89,6 +90,7 @@ adminAuthRouter.post(
   '/login',
   validateBody(LoginSchema),
   asyncHandler(async (req, res) => {
+    await syncCatalogV2IfNeeded();
     const user = await loginWithEmail({
       email: req.body.email,
       password: req.body.password,

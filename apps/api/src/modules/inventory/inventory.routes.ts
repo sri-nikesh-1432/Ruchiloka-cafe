@@ -4,22 +4,24 @@ import { z } from 'zod';
 import {
   BulkUploadConfirmSchema,
   BulkUploadModeSchema,
+  CreateAdjustmentReasonSchema,
   CreateInventoryCategorySchema,
   CreateInventoryProductSchema,
   CreateInventoryUnitSchema,
   CreatePurchaseSchema,
   CreateSupplierSchema,
   ManualStockAdjustmentSchema,
+  ReceivePurchaseStockSchema,
   ReviewAlertSchema,
+  UpdateInventoryCategorySchema,
   UpdateInventoryProductSchema,
   UpdateInventorySettingsSchema,
+  UpdatePurchaseStatusSchema,
   UpdateSupplierSchema,
 } from '@ruchiloka/shared';
 import { asyncHandler, HttpError } from '../../lib/errors';
-import { storeUploadedImage } from '../../lib/uploads';
 import { requirePermission, requireStaffAuth } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
-import { recordAuditLog } from '../audit/audit.service';
 import {
   confirmBulkInventoryUpload,
   exportBulkUploadReportBuffer,
@@ -30,17 +32,20 @@ import {
 import {
   adjustProductStock,
   archiveOrRestoreProduct,
+  createAdjustmentReason,
   createInventoryCategory,
   createInventoryProduct,
   createInventoryUnit,
   getInventoryOverview,
   getInventoryProductDetail,
   getInventorySettingsRecord,
+  listAdjustmentReasons,
   listInventoryCategoriesAndUnits,
   listInventoryProducts,
   listStockAlerts,
   listStockMovements,
   markStockAlertReviewed,
+  updateInventoryCategory,
   updateInventoryProductMetadata,
   updateInventorySettingsRecord,
 } from './inventory.service';
@@ -49,29 +54,20 @@ import {
   createInventoryPurchase,
   createInventorySupplier,
   exportInventoryReportFile,
+  exportPurchaseListFile,
   generateInventoryReportData,
+  getPurchaseListSuggestions,
   listInventoryPurchases,
   listInventorySuppliers,
+  receivePurchaseStock,
   updateInventorySupplier,
+  updatePurchaseStatus,
   type InventoryReportType,
 } from './inventory.supply.service';
 
 export const inventoryRouter = Router();
 
 inventoryRouter.use(requireStaffAuth);
-
-const productImageUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
-    if (!allowed.includes(file.mimetype)) {
-      cb(new HttpError(400, 'Only JPG, PNG, WebP, and AVIF images are allowed.', 'INVALID_IMAGE_TYPE'));
-      return;
-    }
-    cb(null, true);
-  },
-});
 
 const bulkSpreadsheetUpload = multer({
   storage: multer.memoryStorage(),
@@ -94,7 +90,8 @@ inventoryRouter.get(
   '/meta',
   requirePermission('inventory.view'),
   asyncHandler(async (req, res) => {
-    const data = await listInventoryCategoriesAndUnits(req.currentUser!);
+    const includeArchived = req.query.includeArchived === 'true';
+    const data = await listInventoryCategoriesAndUnits(req.currentUser!, includeArchived);
     res.json({ success: true, data });
   })
 );
@@ -104,7 +101,53 @@ inventoryRouter.post(
   requirePermission('inventory.create'),
   validateBody(CreateInventoryCategorySchema),
   asyncHandler(async (req, res) => {
-    const created = await createInventoryCategory({ actor: req.currentUser!, input: req.body });
+    const created = await createInventoryCategory({
+      actor: req.currentUser!,
+      input: req.body,
+      ipAddress: req.ip,
+    });
+    res.status(201).json({ success: true, data: created });
+  })
+);
+
+inventoryRouter.patch(
+  '/categories/:id',
+  requirePermission('inventory.edit'),
+  validateBody(UpdateInventoryCategorySchema),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!z.string().uuid().safeParse(id).success) {
+      throw new HttpError(400, 'Invalid category ID.', 'INVALID_ID');
+    }
+    const updated = await updateInventoryCategory({
+      actor: req.currentUser!,
+      categoryId: id,
+      input: req.body,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: updated });
+  })
+);
+
+inventoryRouter.get(
+  '/reasons',
+  requirePermission('inventory.view'),
+  asyncHandler(async (req, res) => {
+    const data = await listAdjustmentReasons(req.currentUser!);
+    res.json({ success: true, data });
+  })
+);
+
+inventoryRouter.post(
+  '/reasons',
+  requirePermission('settings.manage'),
+  validateBody(CreateAdjustmentReasonSchema),
+  asyncHandler(async (req, res) => {
+    const created = await createAdjustmentReason({
+      actor: req.currentUser!,
+      input: req.body,
+      ipAddress: req.ip,
+    });
     res.status(201).json({ success: true, data: created });
   })
 );
@@ -120,7 +163,7 @@ inventoryRouter.post(
 );
 
 // ---------------------------------------------------------------------------
-// Products CRUD & Image Upload
+// Products CRUD
 // ---------------------------------------------------------------------------
 inventoryRouter.get(
   '/products',
@@ -131,13 +174,15 @@ inventoryRouter.get(
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
       search: typeof req.query.search === 'string' ? req.query.search : undefined,
       categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined,
+      subcategoryId: typeof req.query.subcategoryId === 'string' ? req.query.subcategoryId : undefined,
+      groupKind: typeof req.query.groupKind === 'string' ? req.query.groupKind : undefined,
       supplierId: typeof req.query.supplierId === 'string' ? req.query.supplierId : undefined,
       health: typeof req.query.health === 'string' ? req.query.health : undefined,
       active:
         req.query.active === 'all' || req.query.active === 'archived'
           ? req.query.active
           : 'active',
-      sort: typeof req.query.sort === 'string' ? req.query.sort : undefined,
+      sort: typeof req.query.sort === 'string' ? req.query.sort : 'number',
     });
     res.json({ success: true, data });
   })
@@ -154,35 +199,6 @@ inventoryRouter.post(
       ipAddress: req.ip,
     });
     res.status(201).json({ success: true, data: created });
-  })
-);
-
-inventoryRouter.post(
-  '/products/upload-image',
-  requirePermission('inventory.create'),
-  productImageUpload.single('image'),
-  asyncHandler(async (req, res) => {
-    if (!req.file) {
-      throw new HttpError(400, 'No image file provided.', 'MISSING_FILE');
-    }
-    const uploaded = await storeUploadedImage({
-      file: req.file,
-      folder: 'ruchiloka/inventory',
-      prefix: 'inv-product',
-      strictMagicBytes: true,
-      allowDataUriFallbackInServerless: true,
-    });
-
-    await recordAuditLog({
-      actorUserId: req.currentUser!.id,
-      actorEmail: req.currentUser!.email,
-      action: 'INVENTORY_IMAGE_UPLOADED',
-      entityType: 'Media',
-      metadata: { storage: uploaded.storage },
-      ipAddress: req.ip,
-    });
-
-    res.status(201).json({ success: true, data: { imageUrl: uploaded.imageUrl } });
   })
 );
 
@@ -325,7 +341,9 @@ inventoryRouter.post(
       uploadId: req.body.uploadId,
       createMissingProducts: req.body.createMissingProducts,
       defaultCategoryId: req.body.defaultCategoryId,
+      defaultSubcategoryId: req.body.defaultSubcategoryId,
       defaultUnitId: req.body.defaultUnitId,
+      resolutions: req.body.resolutions,
       ipAddress: req.ip,
     });
     res.json({ success: true, data: confirmed });
@@ -394,6 +412,9 @@ inventoryRouter.get(
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 30,
       productId: typeof req.query.productId === 'string' ? req.query.productId : undefined,
+      categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined,
+      groupKind: typeof req.query.groupKind === 'string' ? req.query.groupKind : undefined,
+      reason: typeof req.query.reason === 'string' ? req.query.reason : undefined,
       movementType: typeof req.query.movementType === 'string' ? req.query.movementType : undefined,
       search: typeof req.query.search === 'string' ? req.query.search : undefined,
       fromDate: typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined,
@@ -404,8 +425,29 @@ inventoryRouter.get(
 );
 
 // ---------------------------------------------------------------------------
-// Suppliers & Purchases
+// Suppliers, Smart Purchase List & Receiving
 // ---------------------------------------------------------------------------
+inventoryRouter.get(
+  '/purchase-list/suggestions',
+  requirePermission('inventory.purchases.manage'),
+  asyncHandler(async (req, res) => {
+    const data = await getPurchaseListSuggestions(req.currentUser!);
+    res.json({ success: true, data });
+  })
+);
+
+inventoryRouter.get(
+  '/purchase-list/export',
+  requirePermission('inventory.purchases.manage'),
+  asyncHandler(async (req, res) => {
+    const format = req.query.format === 'csv' ? 'csv' : 'xlsx';
+    const file = await exportPurchaseListFile({ actor: req.currentUser!, format });
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
+  })
+);
+
 inventoryRouter.get(
   '/suppliers',
   requirePermission('inventory.suppliers.view'),
@@ -468,6 +510,45 @@ inventoryRouter.post(
       ipAddress: req.ip,
     });
     res.status(201).json({ success: true, data: created });
+  })
+);
+
+inventoryRouter.patch(
+  '/purchases/:id/status',
+  requirePermission('inventory.purchases.manage'),
+  validateBody(UpdatePurchaseStatusSchema),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!z.string().uuid().safeParse(id).success) {
+      throw new HttpError(400, 'Invalid purchase ID.', 'INVALID_ID');
+    }
+    const updated = await updatePurchaseStatus({
+      actor: req.currentUser!,
+      purchaseId: id,
+      status: req.body.status,
+      notes: req.body.notes,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: updated });
+  })
+);
+
+inventoryRouter.post(
+  '/purchases/:id/receive-stock',
+  requirePermission('inventory.purchases.manage'),
+  validateBody(ReceivePurchaseStockSchema),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!z.string().uuid().safeParse(id).success) {
+      throw new HttpError(400, 'Invalid purchase ID.', 'INVALID_ID');
+    }
+    const updated = await receivePurchaseStock({
+      actor: req.currentUser!,
+      purchaseId: id,
+      input: req.body,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: updated });
   })
 );
 

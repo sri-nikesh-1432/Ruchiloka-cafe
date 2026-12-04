@@ -1,32 +1,29 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
-  AlertTriangle,
-  ArrowRightLeft,
   Bell,
   Boxes,
   ChevronRight,
-  ExternalLink,
+  Coffee,
   FileSpreadsheet,
-  FolderPlus,
+  History,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
   Package,
-  PlusSquare,
   Settings,
   Shield,
+  ShoppingCart,
   Sliders,
   Truck,
-  Upload,
   Users,
-  Utensils,
   X,
+  BarChart3,
 } from 'lucide-react';
 import type { PermissionKey, StockAlertDto } from '@ruchiloka/shared';
 import { useApp } from '@/context/AppContext';
@@ -35,187 +32,164 @@ import { canUser, canUserAny, isActiveStaff } from '@/lib/auth/permissions';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { LotusMandalaWatermark, ToranBorderStrip } from '@/components/brand/TraditionalOrnaments';
 
-interface NavGroup {
-  title: string;
-  items: Array<{
-    href: string;
-    label: string;
-    icon: React.ReactNode;
-    permission?: PermissionKey;
-    anyPermissions?: PermissionKey[];
-    badgeCount?: number;
-  }>;
-}
-
-interface AdminShellProps {
-  title: string;
-  subtitle?: string;
-  breadcrumbs?: Array<{ label: string; href?: string }>;
-  requiredPermission?: PermissionKey;
-  requiredAnyPermissions?: PermissionKey[];
-  actions?: React.ReactNode;
-  children: React.ReactNode;
+interface SidebarItem {
+  label: string;
+  href: string;
+  matchPaths?: string[];
+  icon: React.ComponentType<{ className?: string }>;
+  permission?: PermissionKey;
+  anyPermissions?: PermissionKey[];
+  badge?: number;
 }
 
 export function AdminShell({
   title,
   subtitle,
-  breadcrumbs,
   requiredPermission,
   requiredAnyPermissions,
+  breadcrumbs,
   actions,
   children,
-}: AdminShellProps) {
-  const pathname = usePathname();
-  const router = useRouter();
+}: {
+  title: string;
+  subtitle?: string;
+  requiredPermission?: PermissionKey;
+  requiredAnyPermissions?: PermissionKey[];
+  breadcrumbs?: Array<{ label: string; href?: string }>;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const { user, authLoading, logout, pushToast } = useApp();
-
+  const router = useRouter();
+  const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [activeAlerts, setActiveAlerts] = useState<StockAlertDto[]>([]);
 
-  const loadNotifications = useCallback(async () => {
-    if (!canUser(user, 'inventory.view')) return;
-    try {
-      const list = await api.inventory.listAlerts({ status: 'ACTIVE' });
-      setActiveAlerts(list);
-    } catch {
-      // Quietly ignore transient network failure in top notification indicator
+  const staffActive = isActiveStaff(user);
+  const isWaiterExperience =
+    Boolean(user?.staff?.roleSlug === 'waiter') &&
+    !user?.staff?.isSuperAdmin &&
+    !canUser(user, 'inventory.adjust') &&
+    !canUser(user, 'inventory.create') &&
+    !canUser(user, 'staff.view');
+
+  const authorized =
+    staffActive &&
+    (!requiredPermission || canUser(user, requiredPermission)) &&
+    (!requiredAnyPermissions || canUserAny(user, requiredAnyPermissions));
+
+  useEffect(() => {
+    if (!authLoading && !staffActive) {
+      router.replace(`/admin/login?next=${encodeURIComponent(pathname || '/admin/dashboard')}`);
     }
-  }, [user]);
+  }, [authLoading, staffActive, pathname, router]);
+
+  useEffect(() => {
+    if (!authLoading && staffActive && canUser(user, 'inventory.view') && !isWaiterExperience) {
+      api.inventory
+        .listAlerts({ status: 'ACTIVE' })
+        .then(setActiveAlerts)
+        .catch(() => {});
+    }
+  }, [authLoading, staffActive, user, isWaiterExperience]);
 
   useEffect(() => {
     setMobileNavOpen(false);
     setNotifOpen(false);
   }, [pathname]);
 
-  useEffect(() => {
-    if (!authLoading && !isActiveStaff(user)) {
-      router.replace(`/admin/login?next=${encodeURIComponent(pathname || '/admin/dashboard')}`);
-    }
-  }, [authLoading, user, pathname, router]);
+  const handleSignOut = async () => {
+    await logout();
+    pushToast({ title: 'Signed out of Ruchiloka Operations', tone: 'default' });
+    router.replace('/admin/login');
+  };
 
-  useEffect(() => {
-    if (isActiveStaff(user) && canUser(user, 'inventory.view')) {
-      void loadNotifications();
-    }
-  }, [user, loadNotifications]);
-
-  if (authLoading || !isActiveStaff(user)) {
+  if (authLoading || !staffActive) {
     return (
-      <div className="min-h-screen bg-cream flex flex-col items-center justify-center p-6">
-        <BrandLogo variant="light" layout="badge" size="lg" href="/" showSubtext />
-        <div className="mt-6 flex items-center gap-3 rounded-full border border-beige-border bg-ivory px-6 py-3 shadow-card">
-          <Loader2 className="h-4 w-4 animate-spin text-cognac" />
-          <span className="text-xs font-medium uppercase tracking-[0.18em] text-coffee">
-            Verifying Staff Credentials…
-          </span>
-        </div>
+      <div className="min-h-screen ruchiloka-glass-canvas flex flex-col items-center justify-center p-6 text-center">
+        <Loader2 className="h-7 w-7 animate-spin text-cognac" />
+        <p className="mt-3 font-serif text-xl text-dark-brown">Opening Ruchiloka Workspace…</p>
+        <p className="mt-1 font-sans text-xs text-coffee-muted">
+          Checking your staff permissions and session
+        </p>
       </div>
     );
   }
 
-  const authorized = requiredPermission
-    ? canUser(user, requiredPermission)
-    : requiredAnyPermissions
-      ? canUserAny(user, requiredAnyPermissions)
-      : true;
-
-  const navGroups: NavGroup[] = [
-    {
-      title: 'Overview',
-      items: [
+  const coreWorkspaceItems: SidebarItem[] = isWaiterExperience
+    ? [
         {
+          label: 'Menu Availability',
+          href: '/admin/products',
+          matchPaths: ['/admin/products', '/admin/inventory', '/admin/inventory/products'],
+          icon: Package,
+          permission: 'inventory.view',
+        },
+      ]
+    : [
+        {
+          label: 'Overview',
           href: '/admin/dashboard',
-          label: 'Dashboard Overview',
-          icon: <LayoutDashboard className="h-4 w-4" />,
-        },
-      ],
-    },
-    {
-      title: 'Inventory & Stockroom',
-      items: [
-        {
-          href: '/admin/inventory',
-          label: 'Quick Stock (+/-)',
-          icon: <Sliders className="h-4 w-4" />,
+          icon: LayoutDashboard,
           permission: 'inventory.view',
         },
         {
-          href: '/admin/inventory/products',
           label: 'All Products',
-          icon: <Package className="h-4 w-4" />,
+          href: '/admin/products',
+          matchPaths: ['/admin/products', '/admin/inventory', '/admin/inventory/products'],
+          icon: Package,
           permission: 'inventory.view',
         },
         {
-          href: '/admin/inventory/products/new',
-          label: 'Add Product',
-          icon: <PlusSquare className="h-4 w-4" />,
-          permission: 'inventory.create',
-        },
-        {
-          href: '/admin/inventory/uploads',
-          label: 'Bulk Upload (Excel/CSV)',
-          icon: <Upload className="h-4 w-4" />,
-          permission: 'inventory.upload',
-        },
-        {
-          href: '/admin/inventory/alerts',
-          label: 'Stock & Expiry Alerts',
-          icon: <AlertTriangle className="h-4 w-4" />,
-          permission: 'inventory.view',
-          badgeCount: activeAlerts.length,
-        },
-        {
-          href: '/admin/inventory/movements',
-          label: 'Stock Movement History',
-          icon: <ArrowRightLeft className="h-4 w-4" />,
-          permission: 'inventory.history.view',
-        },
-        {
-          href: '/admin/inventory/suppliers',
-          label: 'Suppliers',
-          icon: <Truck className="h-4 w-4" />,
-          permission: 'inventory.suppliers.view',
-        },
-        {
-          href: '/admin/inventory/purchases',
-          label: 'Purchases & Receipts',
-          icon: <FolderPlus className="h-4 w-4" />,
+          label: 'Purchase List',
+          href: '/admin/purchases',
+          matchPaths: ['/admin/purchases', '/admin/inventory/purchases'],
+          icon: ShoppingCart,
           permission: 'inventory.purchases.manage',
         },
         {
-          href: '/admin/inventory/reports',
+          label: 'Excel Upload',
+          href: '/admin/uploads',
+          matchPaths: ['/admin/uploads', '/admin/inventory/uploads'],
+          icon: FileSpreadsheet,
+          permission: 'inventory.upload',
+        },
+        {
+          label: 'History',
+          href: '/admin/history',
+          matchPaths: ['/admin/history', '/admin/inventory/movements'],
+          icon: History,
+          permission: 'inventory.history.view',
+        },
+      ];
+
+  const operationsItems: SidebarItem[] = isWaiterExperience
+    ? []
+    : [
+        {
+          label: 'Stock Alerts',
+          href: '/admin/inventory/alerts',
+          icon: Bell,
+          permission: 'inventory.view',
+          badge: activeAlerts.length > 0 ? activeAlerts.length : undefined,
+        },
+        {
+          label: 'Suppliers',
+          href: '/admin/inventory/suppliers',
+          icon: Truck,
+          permission: 'inventory.suppliers.view',
+        },
+        {
           label: 'Reports & Exports',
-          icon: <FileSpreadsheet className="h-4 w-4" />,
+          href: '/admin/inventory/reports',
+          icon: BarChart3,
           permission: 'inventory.reports.view',
         },
-      ],
-    },
-    {
-      title: 'Team & Governance',
-      items: [
         {
-          href: '/admin/staff',
-          label: 'Staff & Invitations',
-          icon: <Users className="h-4 w-4" />,
-          permission: 'staff.view',
-        },
-        {
-          href: '/admin/roles',
-          label: 'Roles & Permissions',
-          icon: <Shield className="h-4 w-4" />,
-          permission: 'roles.view',
-        },
-      ],
-    },
-    {
-      title: 'Café & Settings',
-      items: [
-        {
+          label: 'Café & Reservations',
           href: '/admin',
-          label: 'Menu, Bookings & Gallery',
-          icon: <Utensils className="h-4 w-4" />,
+          icon: Coffee,
           anyPermissions: [
             'cafe.menu.manage',
             'cafe.reservations.manage',
@@ -224,320 +198,348 @@ export function AdminShell({
             'audit.view',
           ],
         },
-        {
-          href: '/admin/settings',
-          label: 'Inventory & Café Settings',
-          icon: <Settings className="h-4 w-4" />,
-          permission: 'settings.view',
-        },
-      ],
+      ];
+
+  const teamItems: SidebarItem[] = [
+    {
+      label: 'Employees',
+      href: '/admin/employees',
+      matchPaths: ['/admin/employees', '/admin/staff'],
+      icon: Users,
+      anyPermissions: ['staff.view', 'staff.invite'],
+    },
+    {
+      label: 'Roles & Access',
+      href: '/admin/roles',
+      icon: Shield,
+      anyPermissions: ['roles.view', 'roles.manage'],
+    },
+    {
+      label: 'Policies & Reasons',
+      href: '/admin/settings',
+      icon: Settings,
+      anyPermissions: ['settings.view', 'settings.manage'],
     },
   ];
 
-  const filterItem = (item: NavGroup['items'][number]) => {
-    if (item.permission) return canUser(user, item.permission);
-    if (item.anyPermissions) return canUserAny(user, item.anyPermissions);
+  const canSeeItem = (item: SidebarItem) => {
+    if (item.permission && !canUser(user, item.permission)) return false;
+    if (item.anyPermissions && !canUserAny(user, item.anyPermissions)) return false;
     return true;
   };
 
-  const handleLogout = async () => {
-    await logout();
-    pushToast({ title: 'Signed out safely', tone: 'info' });
-    router.replace('/admin/login');
+  const isItemActive = (item: SidebarItem) => {
+    const cleanPath = (pathname || '').replace(/\/+$/, '') || '/';
+    const targets = item.matchPaths ? [item.href, ...item.matchPaths] : [item.href];
+    return targets.some((t) => cleanPath === t || (t === '/admin/products' && cleanPath === '/admin/inventory/products/new'));
   };
 
-  const isNavItemActive = (href: string) => {
-    if (href === '/admin' || href === '/admin/dashboard' || href === '/admin/inventory') {
-      return pathname === href;
-    }
-    return pathname === href || pathname.startsWith(`${href}/`);
+  const renderGroup = (heading: string, items: SidebarItem[]) => {
+    const visible = items.filter(canSeeItem);
+    if (visible.length === 0) return null;
+    return (
+      <div className="space-y-1.5">
+        <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-coffee-soft">
+          {heading}
+        </p>
+        <div className="space-y-1">
+          {visible.map((item) => {
+            const Icon = item.icon;
+            const active = isItemActive(item);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`group flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-[13px] font-medium transition-all ${
+                  active
+                    ? 'bg-dark-brown text-cream shadow-[0_8px_20px_-8px_rgba(36,22,14,0.45)]'
+                    : 'text-coffee hover:bg-white/75 hover:text-dark-brown hover:shadow-xs'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 transition-colors ${
+                      active ? 'text-cognac-light' : 'text-coffee-muted group-hover:text-cognac'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                      active ? 'bg-cognac text-white' : 'bg-[#FDE2DF] text-[#A82419]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   const renderSidebarInner = () => (
-    <div className="flex h-full flex-col justify-between bg-ivory/95 border-r border-beige-border/80">
-      <div>
-        <div className="border-b border-beige-border/70 px-5 py-4">
-          <BrandLogo variant="light" layout="badge" size="md" href="/admin/dashboard" showSubtext />
-          <div className="mt-3 rounded-xl border border-beige-border/80 bg-beige-soft/70 px-3 py-2">
-            <p className="font-serif text-sm font-semibold text-dark-brown truncate">
-              {user?.name}
-            </p>
-            <div className="mt-0.5 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-cognac truncate">
-                {user?.staff?.roleName || 'Owner / Admin'}
-              </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-[#3F6A4A]" title="Active session" />
-            </div>
-          </div>
+    <div className="flex h-full flex-col justify-between p-4 bg-[#FEFBF3]/82 backdrop-blur-2xl border-r border-[#DECDB6]/80">
+      <div className="space-y-6 overflow-y-auto pr-1">
+        <div className="flex items-center justify-between px-1.5 pt-1">
+          <BrandLogo variant="light" layout="lockup" size="sm" href={isWaiterExperience ? '/admin/products' : '/admin/dashboard'} showSubtext={false} />
+          <span className="rounded-full border border-cognac/30 bg-cognac/10 px-2.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-widest text-cognac">
+            Internal
+          </span>
         </div>
 
-        <nav aria-label="Staff dashboard navigation" className="px-3 py-4 space-y-5 overflow-y-auto max-h-[calc(100vh-230px)]">
-          {navGroups.map((group) => {
-            const visibleItems = group.items.filter(filterItem);
-            if (visibleItems.length === 0) return null;
+        {/* Frosted employee badge */}
+        <div className="rounded-2xl border border-[#DECDB6]/80 bg-white/75 p-3.5 shadow-[0_4px_18px_-8px_rgba(36,22,14,0.08)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-sans text-xs font-semibold text-dark-brown truncate">
+              {user?.name || 'Ruchiloka Team'}
+            </span>
+            <span className="inline-flex shrink-0 items-center rounded-full bg-[#E8F2EA] px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[#2B5838]">
+              {user?.staff?.roleName || 'Staff'}
+            </span>
+          </div>
+          <p className="mt-0.5 font-mono text-[11px] text-coffee-muted truncate">{user?.email}</p>
+        </div>
 
-            return (
-              <div key={group.title} className="space-y-1">
-                <p className="px-3 text-[10px] font-mono font-semibold uppercase tracking-[0.2em] text-coffee-soft">
-                  {group.title}
-                </p>
-                {visibleItems.map((item) => {
-                  const active = isNavItemActive(item.href);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={`flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all ${
-                        active
-                          ? 'bg-coffee text-cream shadow-sm'
-                          : 'text-dark-brown hover:bg-beige-soft hover:text-cognac'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span className={active ? 'text-cognac-light' : 'text-cognac'}>
-                          {item.icon}
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                        <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-                            active
-                              ? 'bg-cognac text-white'
-                              : 'bg-cognac/15 text-cognac border border-cognac/25'
-                          }`}
-                        >
-                          {item.badgeCount}
-                        </span>
-                      )}
-                    </Link>
-                  );
-                })}
-              </div>
-            );
-          })}
+        <nav aria-label="Operations Navigation" className="space-y-6">
+          {renderGroup(isWaiterExperience ? 'Service Floor' : 'Inventory Workspace', coreWorkspaceItems)}
+          {renderGroup('Alerts & Reports', operationsItems)}
+          {renderGroup('Team & Governance', teamItems)}
         </nav>
       </div>
 
-      <div className="border-t border-beige-border/70 p-3 space-y-1.5 bg-cream/60">
-        <Link
-          href="/"
-          className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-coffee hover:bg-beige-soft transition-colors"
-        >
-          <span>View Public Website</span>
-          <ExternalLink className="h-3.5 w-3.5 text-cognac" />
-        </Link>
+      <div className="border-t border-[#DECDB6]/70 pt-3.5 space-y-1.5">
         <button
           type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-cognac hover:bg-cognac-light/25 transition-colors"
+          onClick={handleSignOut}
+          className="flex w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-[#84180E] hover:bg-[#FDE2DF]/70 transition-colors"
         >
-          <span>Sign Out</span>
-          <LogOut className="h-3.5 w-3.5" />
+          <LogOut className="h-4 w-4 shrink-0" />
+          <span>Sign Out Safely</span>
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-cream text-dark-brown flex flex-col">
-      {/* Traditional knotted scalloped top accent */}
-      <div className="sticky top-0 z-40 bg-cream/95 backdrop-blur-md border-b border-beige-border/80">
-        <ToranBorderStrip className="opacity-75 h-6" />
-        <div className="flex items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 py-2.5">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              aria-label="Open staff navigation menu"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-beige-border bg-ivory text-dark-brown lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen ruchiloka-glass-canvas flex flex-col text-dark-brown">
+        <ToranBorderStrip className="opacity-85 shrink-0" />
 
-            <div className="min-w-0">
-              {breadcrumbs && breadcrumbs.length > 0 && (
-                <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono text-coffee-soft">
-                  {breadcrumbs.map((b, i) => (
-                    <React.Fragment key={b.label}>
-                      {i > 0 && <ChevronRight className="h-3 w-3" />}
-                      {b.href ? (
-                        <Link href={b.href} className="hover:text-cognac transition-colors">
-                          {b.label}
-                        </Link>
-                      ) : (
-                        <span className="text-coffee font-medium">{b.label}</span>
-                      )}
-                    </React.Fragment>
-                  ))}
+        {/* Frosted Top Navigation Header */}
+        <header className="sticky top-0 z-30 border-b border-[#DECDB6]/75 bg-[#FEFBF3]/82 backdrop-blur-2xl">
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 py-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open staff workspace navigation"
+                className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#DECDB6] bg-white/80 text-coffee hover:border-cognac transition-colors"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+
+              <div className="min-w-0">
+                {breadcrumbs && breadcrumbs.length > 0 && (
+                  <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-coffee-muted">
+                    <Link
+                      href={isWaiterExperience ? '/admin/products' : '/admin/dashboard'}
+                      className="hover:text-cognac transition-colors"
+                    >
+                      Ruchiloka Workspace
+                    </Link>
+                    {breadcrumbs.map((b, i) => (
+                      <React.Fragment key={`${b.label}-${i}`}>
+                        <ChevronRight className="h-3 w-3 opacity-60" />
+                        {b.href ? (
+                          <Link href={b.href} className="hover:text-cognac transition-colors">
+                            {b.label}
+                          </Link>
+                        ) : (
+                          <span className="text-coffee font-medium">{b.label}</span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <Boxes className="h-4 w-4 text-cognac lg:hidden shrink-0" />
+                  <span className="font-serif text-lg sm:text-xl font-semibold text-dark-brown truncate">
+                    {isWaiterExperience ? 'Ruchiloka Floor Availability' : 'Ruchiloka Kitchen & Inventory'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {!isWaiterExperience && canUser(user, 'inventory.view') && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen((prev) => !prev)}
+                    aria-label="Stock alert notifications"
+                    className="relative inline-flex h-9 items-center gap-2 rounded-full border border-[#DECDB6] bg-white/80 px-3.5 text-xs font-medium text-dark-brown hover:border-cognac shadow-xs transition-colors"
+                  >
+                    <Bell className="h-4 w-4 text-cognac" />
+                    <span className="hidden sm:inline">Alerts</span>
+                    {activeAlerts.length > 0 && (
+                      <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#C93B2B] px-1.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                        {activeAlerts.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <AnimatePresence>
+                    {notifOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.98 }}
+                        transition={{ duration: 0.16 }}
+                        className="absolute right-0 mt-2 w-80 sm:w-96 rounded-3xl glass-modal p-4 z-50"
+                      >
+                        <div className="flex items-center justify-between pb-2.5 border-b border-[#DECDB6]/70">
+                          <span className="font-serif text-base font-semibold text-dark-brown">
+                            Active Stock Notifications
+                          </span>
+                          <Link
+                            href="/admin/inventory/alerts"
+                            className="text-xs font-semibold text-cognac hover:underline"
+                          >
+                            View all →
+                          </Link>
+                        </div>
+                        {activeAlerts.length === 0 ? (
+                          <p className="py-6 text-center text-xs text-coffee-muted">
+                            All tracked items are at healthy stock levels.
+                          </p>
+                        ) : (
+                          <ul className="mt-2 divide-y divide-[#DECDB6]/60 max-h-72 overflow-y-auto">
+                            {activeAlerts.slice(0, 6).map((a) => (
+                              <li key={a.id} className="py-2.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-dark-brown truncate">
+                                    #{a.productNumber} {a.productName}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                      a.alertType === 'OUT_OF_STOCK' || a.alertType === 'CRITICAL_STOCK'
+                                        ? 'bg-[#FDE2DF] text-[#A82419]'
+                                        : 'bg-[#FDF1DE] text-[#8E5316]'
+                                    }`}
+                                  >
+                                    {a.alertType.replace(/_/g, ' ')}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-coffee-muted">{a.message}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <Boxes className="h-4 w-4 text-cognac lg:hidden shrink-0" />
-                <span className="font-serif text-lg sm:text-xl font-semibold text-dark-brown truncate">
-                  Ruchiloka Operations
-                </span>
-              </div>
+
+              {!isWaiterExperience && canUser(user, 'inventory.adjust') && (
+                <Link
+                  href="/admin/products"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-cream hover:bg-coffee shadow-xs transition-colors"
+                >
+                  <Sliders className="h-3.5 w-3.5 text-cognac-light" />
+                  <span>Quick Stock</span>
+                </Link>
+              )}
             </div>
           </div>
+        </header>
 
-          <div className="flex items-center gap-2.5">
-            {canUser(user, 'inventory.view') && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setNotifOpen((prev) => !prev)}
-                  aria-label="Stock alert notifications"
-                  className="relative inline-flex h-9 items-center gap-2 rounded-full border border-beige-border bg-ivory px-3 text-xs font-medium text-dark-brown hover:border-cognac transition-colors"
-                >
-                  <Bell className="h-4 w-4 text-cognac" />
-                  <span className="hidden sm:inline">Alerts</span>
-                  {activeAlerts.length > 0 && (
-                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-cognac px-1.5 font-mono text-[10px] font-bold text-white">
-                      {activeAlerts.length}
-                    </span>
-                  )}
-                </button>
+        {/* Workspace Layout */}
+        <div className="flex flex-1 min-w-0">
+          <aside className="hidden lg:block w-72 shrink-0 sticky top-[65px] self-start h-[calc(100vh-65px)]">
+            {renderSidebarInner()}
+          </aside>
 
-                <AnimatePresence>
-                  {notifOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: 8 }}
-                      className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-beige-dark bg-ivory p-4 shadow-modal z-50"
-                    >
-                      <div className="flex items-center justify-between pb-2.5 border-b border-beige-border/70">
-                        <span className="font-serif text-base font-semibold text-dark-brown">
-                          Active Stock Notifications
-                        </span>
-                        <Link
-                          href="/admin/inventory/alerts"
-                          className="text-xs font-semibold text-cognac hover:underline"
-                        >
-                          View all →
-                        </Link>
-                      </div>
-                      {activeAlerts.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-coffee-muted">
-                          All tracked stock items are currently within healthy levels.
-                        </p>
-                      ) : (
-                        <ul className="mt-2 divide-y divide-beige-border/60 max-h-72 overflow-y-auto">
-                          {activeAlerts.slice(0, 6).map((a) => (
-                            <li key={a.id} className="py-2.5 text-xs">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-dark-brown">
-                                  {a.productName}
-                                </span>
-                                <span className="rounded-full bg-cognac/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-cognac">
-                                  {a.alertType.replace(/_/g, ' ')}
-                                </span>
-                              </div>
-                              <p className="mt-1 text-coffee-muted">{a.message}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
-
-            <Link
-              href="/admin/inventory"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-cream hover:bg-coffee transition-colors"
-            >
-              <Sliders className="h-3.5 w-3.5 text-cognac-light" />
-              <span>Quick Stock</span>
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Split Workspace */}
-      <div className="flex flex-1">
-        {/* Desktop Sidebar */}
-        <aside className="hidden lg:block w-68 xl:w-72 shrink-0 sticky top-[74px] self-start h-[calc(100vh-74px)]">
-          {renderSidebarInner()}
-        </aside>
-
-        {/* Mobile Drawer */}
-        <AnimatePresence>
-          {mobileNavOpen && (
-            <div className="fixed inset-0 z-50 lg:hidden flex">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setMobileNavOpen(false)}
-                className="fixed inset-0 bg-dark-brown/40 backdrop-blur-xs"
-              />
-              <motion.div
-                initial={{ x: '-100%' }}
-                animate={{ x: 0 }}
-                exit={{ x: '-100%' }}
-                transition={{ duration: 0.25 }}
-                className="relative z-10 w-72 max-w-[85vw] h-full bg-ivory shadow-modal"
-              >
-                <button
-                  type="button"
+          {/* Mobile Drawer */}
+          <AnimatePresence>
+            {mobileNavOpen && (
+              <div className="fixed inset-0 z-50 lg:hidden flex">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
                   onClick={() => setMobileNavOpen(false)}
-                  aria-label="Close staff menu"
-                  className="absolute right-3 top-3 rounded-full p-1.5 text-coffee hover:bg-beige"
+                  className="fixed inset-0 bg-dark-brown/35 backdrop-blur-sm"
+                />
+                <motion.div
+                  initial={{ x: '-100%' }}
+                  animate={{ x: 0 }}
+                  exit={{ x: '-100%' }}
+                  transition={{ duration: 0.22 }}
+                  className="relative z-10 w-72 max-w-[85vw] h-full shadow-modal"
                 >
-                  <X className="h-4 w-4" />
-                </button>
-                {renderSidebarInner()}
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
-
-        {/* Main Content Canvas with subtle watermark ornament */}
-        <div className="relative flex-1 min-w-0 overflow-x-hidden">
-          <LotusMandalaWatermark className="pointer-events-none absolute right-6 top-6 h-56 w-56 text-coffee/[0.04]" />
-
-          <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-7 sm:py-9 space-y-6">
-            {/* Editorial Page Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-beige-border/75 pb-5">
-              <div>
-                <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-dark-brown">
-                  {title}
-                </h1>
-                {subtitle && (
-                  <p className="mt-1.5 max-w-2xl text-sm text-coffee-muted">{subtitle}</p>
-                )}
-              </div>
-              {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
-            </div>
-
-            {authorized ? (
-              children
-            ) : (
-              <div className="rounded-[24px] border border-cognac/35 bg-ivory p-10 text-center shadow-card max-w-xl mx-auto">
-                <Shield className="mx-auto h-10 w-10 text-cognac" />
-                <h2 className="mt-4 font-serif text-2xl font-semibold text-dark-brown">
-                  Module Access Restricted
-                </h2>
-                <p className="mt-2 text-sm text-coffee-muted">
-                  Your current role (<strong>{user?.staff?.roleName}</strong>) does not include
-                  permission for this section. Contact the Ruchiloka Café Owner if you need access.
-                </p>
-                <div className="mt-6">
-                  <Link
-                    href="/admin/dashboard"
-                    className="inline-flex rounded-full bg-coffee px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-cream hover:bg-dark-brown transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    aria-label="Close staff menu"
+                    className="absolute right-3 top-3 z-20 rounded-full p-1.5 text-coffee hover:bg-beige"
                   >
-                    Return to Authorized Dashboard
-                  </Link>
-                </div>
+                    <X className="h-4 w-4" />
+                  </button>
+                  {renderSidebarInner()}
+                </motion.div>
               </div>
             )}
-          </div>
+          </AnimatePresence>
+
+          <main className="relative flex-1 min-w-0 overflow-x-hidden">
+            <LotusMandalaWatermark className="pointer-events-none absolute right-6 top-6 h-56 w-56 text-coffee/[0.04]" />
+
+            <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#DECDB6]/80 pb-5">
+                <div className="min-w-0">
+                  <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-dark-brown">
+                    {title}
+                  </h1>
+                  {subtitle && (
+                    <p className="mt-1.5 max-w-2xl text-sm text-coffee-muted leading-relaxed">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
+                {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
+              </div>
+
+              {authorized ? (
+                children
+              ) : (
+                <div className="rounded-3xl glass-panel p-10 text-center max-w-xl mx-auto">
+                  <Shield className="mx-auto h-10 w-10 text-cognac" />
+                  <h2 className="mt-4 font-serif text-2xl font-semibold text-dark-brown">
+                    Section Access Restricted
+                  </h2>
+                  <p className="mt-2 text-sm text-coffee-muted">
+                    Your assigned role (<strong>{user?.staff?.roleName}</strong>) does not include
+                    permission for this screen. Reach out to the Ruchiloka Owner if needed.
+                  </p>
+                  <div className="mt-6">
+                    <Link
+                      href={isWaiterExperience ? '/admin/products' : '/admin/dashboard'}
+                      className="inline-flex rounded-full bg-coffee px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-cream hover:bg-dark-brown transition-colors"
+                    >
+                      Go to Authorized Screen
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </div>
+          </main>
         </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

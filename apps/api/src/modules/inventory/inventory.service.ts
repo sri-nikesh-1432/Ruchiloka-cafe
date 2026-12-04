@@ -1,6 +1,7 @@
 import {
   AlertStatus,
   Prisma,
+  PurchaseStatus,
   StockAlertType,
   StockMovementType,
 } from '@prisma/client';
@@ -11,15 +12,22 @@ import {
   fromMilliUnits,
   fromPaise,
   hasPermission,
+  resolveCriticalThreshold,
   sumMoneyInr,
   toMilliUnits,
   toPaise,
+  type AdjustmentReasonDto,
   type BulkUploadRecordDto,
+  type CategoryGroupKind,
+  type CategoryHealthSummaryDto,
+  type InventoryCategoryDto,
   type InventoryOverviewDto,
   type InventoryProductDto,
   type InventorySettingsDto,
+  type PurchaseDto,
   type StockAlertDto,
   type StockMovementDto,
+  type UsageInsightItemDto,
 } from '@ruchiloka/shared';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext } from '../../lib/rlsContext';
@@ -46,24 +54,61 @@ function canViewStockQty(actor: AuthenticatedRequestUser, allowWaiterViewStockQt
   return hasPermission(actor.staff?.permissions, 'inventory.view');
 }
 
-function resolveAdjustmentReasonText(reasonCode: string, notes?: string): {
+function generateAutoSku(): string {
+  const stamp = Date.now().toString(36).toUpperCase().slice(-5);
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `PRD-${stamp}${rand}`;
+}
+
+async function resolveAdjustmentReasonInfo(
+  tx: Prisma.TransactionClient,
+  reasonCode: string
+): Promise<{
+  code: string;
   label: string;
+  requiresExplanation: boolean;
   movementTypeFor: (deltaMilli: number, mode: 'INCREMENT' | 'DECREMENT' | 'SET_EXACT') => StockMovementType;
-} {
-  const match = ADJUSTMENT_REASON_OPTIONS.find((r) => r.code === reasonCode);
-  const label = match ? match.label : reasonCode;
+}> {
+  const normalized = reasonCode.trim().toUpperCase();
+  const builtIn = ADJUSTMENT_REASON_OPTIONS.find(
+    (r) => r.code === normalized || r.label.toLowerCase() === reasonCode.trim().toLowerCase()
+  );
+
+  let label = builtIn?.label ?? reasonCode.trim();
+  let code = builtIn?.code ?? normalized;
+  let requiresExplanation = Boolean(builtIn?.requiresExplanation);
+
+  if (!builtIn && typeof (tx as { inventoryAdjustmentReason?: { findFirst?: unknown } }).inventoryAdjustmentReason?.findFirst === 'function') {
+    const custom = await tx.inventoryAdjustmentReason.findFirst({
+      where: {
+        OR: [
+          { code: normalized },
+          { label: { equals: reasonCode.trim(), mode: 'insensitive' } },
+        ],
+      },
+    });
+    if (custom) {
+      code = custom.code;
+      label = custom.label;
+      requiresExplanation = custom.requiresExplanation;
+    }
+  }
 
   return {
+    code,
     label,
+    requiresExplanation,
     movementTypeFor: (deltaMilli, mode) => {
-      if (reasonCode === 'DAMAGED_PRODUCTS') return StockMovementType.DAMAGE;
-      if (reasonCode === 'EXPIRED_PRODUCTS') return StockMovementType.EXPIRY;
-      if (reasonCode === 'WASTAGE') return StockMovementType.WASTAGE;
-      if (reasonCode === 'CUSTOMER_RETURN') return StockMovementType.RETURN;
-      if (reasonCode === 'NEW_PURCHASE' || reasonCode === 'STOCK_RECEIVED') {
+      if (code === 'DAMAGED_PRODUCTS') return StockMovementType.DAMAGE;
+      if (code === 'EXPIRED_PRODUCTS') return StockMovementType.EXPIRY;
+      if (code === 'WASTAGE') return StockMovementType.WASTAGE;
+      if (code === 'CUSTOMER_RETURN') return StockMovementType.RETURN;
+      if (code === 'NEW_PURCHASE' || code === 'STOCK_RECEIVED') {
         return StockMovementType.PURCHASE_RECEIVED;
       }
-      if (mode === 'SET_EXACT') return StockMovementType.EXACT_CORRECTION;
+      if (code === 'PHYSICAL_STOCK_CORRECTION' || mode === 'SET_EXACT') {
+        return StockMovementType.EXACT_CORRECTION;
+      }
       return deltaMilli >= 0 ? StockMovementType.MANUAL_INCREASE : StockMovementType.MANUAL_DECREASE;
     },
   };
@@ -71,32 +116,85 @@ function resolveAdjustmentReasonText(reasonCode: string, notes?: string): {
 
 export async function getInventoryOverview(actor: AuthenticatedRequestUser): Promise<InventoryOverviewDto> {
   const includeCosts = canViewCosts(actor);
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const now = new Date();
 
   return runWithRbacContext(actor, async (tx) => {
-    const [settings, products, activeAlertsCount, recentMovements, recentUploads] = await Promise.all([
-      tx.inventorySetting.findUnique({ where: { key: 'default' } }),
-      tx.inventoryProduct.findMany({
-        include: PRODUCT_INCLUDE,
-        orderBy: [{ lastStockUpdatedAt: 'desc' }, { createdAt: 'desc' }],
-      }),
-      tx.inventoryAlert.count({ where: { status: AlertStatus.ACTIVE } }),
-      tx.inventoryStockMovement.findMany({
-        include: {
-          product: { include: { unit: true } },
-          employee: { select: { name: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 8,
-      }),
-      tx.inventoryUpload.findMany({
-        include: {
-          uploadedBy: { select: { email: true } },
-          approvedBy: { select: { email: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      }),
-    ]);
+    const hasPurchaseModel = typeof (tx as { inventoryPurchase?: { findMany?: unknown } }).inventoryPurchase?.findMany === 'function';
+
+    const [settings, products, activeAlertsCount, recentMovements, recentUploads, categories, thirtyDayMovements, pendingPurchaseRows] =
+      await Promise.all([
+        tx.inventorySetting.findUnique({ where: { key: 'default' } }),
+        tx.inventoryProduct.findMany({
+          include: {
+            ...PRODUCT_INCLUDE,
+            category: { include: { parent: true } },
+          },
+          orderBy: [{ lastStockUpdatedAt: 'desc' }, { createdAt: 'desc' }],
+        }),
+        tx.inventoryAlert.count({ where: { status: AlertStatus.ACTIVE } }),
+        tx.inventoryStockMovement.findMany({
+          include: {
+            product: { include: { unit: true, category: true, subcategoryRef: true } },
+            employee: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 8,
+        }),
+        tx.inventoryUpload.findMany({
+          include: {
+            uploadedBy: { select: { email: true } },
+            approvedBy: { select: { email: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        }),
+        tx.inventoryCategory.findMany({
+          where: { isActive: true, parentId: null },
+          orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+        }),
+        tx.inventoryStockMovement.findMany({
+          where: { createdAt: { gte: thirtyDaysAgo }, quantityChange: { lt: 0 } },
+          include: { product: { include: { unit: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+        }),
+        hasPurchaseModel
+          ? tx.inventoryPurchase.findMany({
+              where: {
+                status: {
+                  in: [PurchaseStatus.CONFIRMED, PurchaseStatus.ORDERED, PurchaseStatus.PARTIALLY_RECEIVED],
+                },
+              },
+              include: {
+                supplier: true,
+                createdBy: { select: { email: true } },
+                confirmedBy: { select: { email: true } },
+                orderedBy: { select: { email: true } },
+                receivedBy: { select: { email: true } },
+                cancelledBy: { select: { email: true } },
+                items: {
+                  include: {
+                    product: { include: { unit: true, category: true, subcategoryRef: true } },
+                  },
+                },
+                receipts: {
+                  include: {
+                    receivedBy: { select: { email: true } },
+                    items: {
+                      include: {
+                        product: { include: { unit: true } },
+                      },
+                    },
+                  },
+                  orderBy: { receivedAt: 'desc' },
+                },
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 8,
+            })
+          : Promise.resolve([]),
+      ]);
 
     const allowQty = canViewStockQty(actor, settings?.allowWaiterViewStockQty ?? true);
     const activeProducts = products.filter((p) => p.isActive);
@@ -109,14 +207,30 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
     let criticalStockCount = 0;
     let outOfStockCount = 0;
     let expiringSoonCount = 0;
+    let expiredCount = 0;
     let totalMilliUnits = 0;
     const valuations: number[] = [];
     const needingReplenishment: InventoryProductDto[] = [];
+    const categoryStatsMap = new Map<string, CategoryHealthSummaryDto>();
+
+    for (const c of categories) {
+      categoryStatsMap.set(c.id, {
+        categoryId: c.id,
+        name: c.name,
+        slug: c.slug,
+        groupKind: (c.groupKind as CategoryGroupKind) || 'CUSTOM',
+        totalProducts: 0,
+        healthyCount: 0,
+        lowStockCount: 0,
+        criticalStockCount: 0,
+        outOfStockCount: 0,
+      });
+    }
 
     for (const p of activeProducts) {
       const qty = toNum(p.currentQuantity);
       const min = toNum(p.minimumStock);
-      const crit = toNum(p.criticalStock);
+      const crit = resolveCriticalThreshold(min, toNum(p.criticalStock));
       totalMilliUnits += toMilliUnits(qty);
 
       const health = computeStockHealth(qty, min, crit);
@@ -125,7 +239,27 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
       else if (health === 'CRITICAL') criticalStockCount++;
       else outOfStockCount++;
 
-      if (health !== 'HEALTHY' && needingReplenishment.length < 10) {
+      const parentCat = (p.category as { parent?: { id: string; name: string; slug: string; groupKind?: string } | null }).parent ?? p.category;
+      const summaryEntry =
+        categoryStatsMap.get(parentCat.id) ?? {
+          categoryId: parentCat.id,
+          name: parentCat.name,
+          slug: parentCat.slug,
+          groupKind: ((parentCat as { groupKind?: string | null }).groupKind as CategoryGroupKind) || 'CUSTOM',
+          totalProducts: 0,
+          healthyCount: 0,
+          lowStockCount: 0,
+          criticalStockCount: 0,
+          outOfStockCount: 0,
+        };
+      summaryEntry.totalProducts += 1;
+      if (health === 'HEALTHY') summaryEntry.healthyCount += 1;
+      else if (health === 'LOW') summaryEntry.lowStockCount += 1;
+      else if (health === 'CRITICAL') summaryEntry.criticalStockCount += 1;
+      else summaryEntry.outOfStockCount += 1;
+      categoryStatsMap.set(parentCat.id, summaryEntry);
+
+      if (health !== 'HEALTHY' && needingReplenishment.length < 12) {
         needingReplenishment.push(
           mapInventoryProductDto(p, { includeCosts, includeQuantity: allowQty })
         );
@@ -136,10 +270,121 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
       }
 
       const nextExp = p.batches?.[0]?.expiryDate;
-      if (nextExp && nextExp <= soonThreshold) {
-        expiringSoonCount++;
+      if (nextExp) {
+        if (nextExp < now) expiredCount++;
+        else if (nextExp <= soonThreshold) expiringSoonCount++;
       }
     }
+
+    // Prioritize OUT_OF_STOCK -> CRITICAL -> LOW in attention queue
+    const healthOrder: Record<string, number> = { OUT_OF_STOCK: 0, CRITICAL: 1, LOW: 2, HEALTHY: 3 };
+    needingReplenishment.sort((a, b) => (healthOrder[a.stockHealth] ?? 4) - (healthOrder[b.stockHealth] ?? 4));
+
+    // Fast-moving & slow-moving 30-day usage insights
+    const deductionAgg = new Map<string, UsageInsightItemDto>();
+    for (const m of thirtyDayMovements) {
+      const dec = Math.abs(toNum(m.quantityChange));
+      if (dec <= 0 || !m.product) continue;
+      const existing = deductionAgg.get(m.productId);
+      if (existing) {
+        existing.totalDecreased = fromMilliUnits(toMilliUnits(existing.totalDecreased) + toMilliUnits(dec));
+        existing.decreaseEventsCount += 1;
+        if (existing.lastMovementAt && m.createdAt.toISOString() > existing.lastMovementAt) {
+          existing.lastMovementAt = m.createdAt.toISOString();
+        }
+      } else {
+        deductionAgg.set(m.productId, {
+          productId: m.productId,
+          productNumber: m.product.productNumber ?? 0,
+          productName: m.product.name,
+          companyName: m.product.companyName,
+          unitAbbreviation: m.product.unit.abbreviation,
+          totalDecreased: fromMilliUnits(toMilliUnits(dec)),
+          decreaseEventsCount: 1,
+          lastMovementAt: m.createdAt.toISOString(),
+        });
+      }
+    }
+
+    const fastMovingProducts = Array.from(deductionAgg.values())
+      .sort((a, b) => b.totalDecreased - a.totalDecreased)
+      .slice(0, 5);
+
+    const slowMovingProducts = activeProducts
+      .filter((p) => !deductionAgg.has(p.id) && toNum(p.currentQuantity) > 0)
+      .slice(0, 5)
+      .map((p) => mapInventoryProductDto(p, { includeCosts, includeQuantity: allowQty }));
+
+    const pendingDeliveries: PurchaseDto[] = (pendingPurchaseRows ?? []).map((p: any) => ({
+      id: p.id,
+      purchaseNumber: p.purchaseNumber,
+      purchaseTitle: p.purchaseTitle ?? null,
+      supplierId: p.supplierId ?? null,
+      supplierName: p.supplier?.name ?? null,
+      supplierCompany: p.supplier?.company ?? null,
+      invoiceNumber: p.invoiceNumber ?? null,
+      purchaseDate: p.purchaseDate.toISOString(),
+      status: p.status,
+      totalAmount: includeCosts ? toNum(p.totalAmount) : null,
+      notes: p.notes ?? null,
+      createdByEmail: p.createdBy?.email ?? '',
+      confirmedByEmail: p.confirmedBy?.email ?? null,
+      confirmedAt: p.confirmedAt?.toISOString() ?? null,
+      orderedByEmail: p.orderedBy?.email ?? null,
+      orderedAt: p.orderedAt?.toISOString() ?? null,
+      receivedByEmail: p.receivedBy?.email ?? null,
+      receivedAt: p.receivedAt?.toISOString() ?? null,
+      cancelledByEmail: p.cancelledBy?.email ?? null,
+      cancelledAt: p.cancelledAt?.toISOString() ?? null,
+      createdAt: p.createdAt.toISOString(),
+      items: (p.items ?? []).map((it: any) => {
+        const ordered = toNum(it.quantity);
+        const received = toNum(it.receivedQuantity ?? 0);
+        const rejected = toNum(it.rejectedQuantity ?? 0);
+        return {
+          id: it.id,
+          productId: it.productId,
+          productNumber: it.product.productNumber ?? 0,
+          productName: it.product.name,
+          companyName: it.product.companyName,
+          productSku: it.product.sku,
+          categoryGroupKind: ((it.product.category?.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+          categoryName: it.product.category?.name ?? 'General',
+          subcategoryName: it.product.subcategoryRef?.name ?? it.product.subcategory ?? null,
+          unitAbbreviation: it.product.unit.abbreviation,
+          quantity: ordered,
+          receivedQuantity: received,
+          rejectedQuantity: rejected,
+          remainingQuantity: Math.max(0, fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received))),
+          unitCost: includeCosts ? toNum(it.unitCost) : null,
+          lineTotal: includeCosts ? toNum(it.lineTotal) : null,
+          batchNumber: it.batchNumber ?? null,
+          manufacturingDate: it.manufacturingDate?.toISOString() ?? null,
+          expiryDate: it.expiryDate?.toISOString() ?? null,
+          notes: it.notes ?? null,
+        };
+      }),
+      receipts: (p.receipts ?? []).map((r: any) => ({
+        id: r.id,
+        receiptNumber: r.receiptNumber,
+        notes: r.notes ?? null,
+        receivedByEmail: r.receivedBy?.email ?? '',
+        receivedAt: r.receivedAt.toISOString(),
+        items: (r.items ?? []).map((ri: any) => ({
+          id: ri.id,
+          purchaseItemId: ri.purchaseItemId,
+          productId: ri.productId,
+          productNumber: ri.product.productNumber ?? 0,
+          productName: ri.product.name,
+          companyName: ri.product.companyName,
+          unitAbbreviation: ri.product.unit.abbreviation,
+          quantityReceived: toNum(ri.quantityReceived),
+          quantityRejected: toNum(ri.quantityRejected),
+          rejectionReason: ri.rejectionReason ?? null,
+          unitCost: includeCosts && ri.unitCost !== null ? toNum(ri.unitCost) : null,
+        })),
+      })),
+    }));
 
     const recentProducts = [...activeProducts]
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
@@ -155,8 +400,10 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
       totalRows: u.totalRows,
       matchedRows: u.matchedRows,
       unmatchedRows: u.unmatchedRows,
-      invalidRows: 0,
-      duplicateSkuRows: 0,
+      newProductsCount: (u as { newProductsCount?: number }).newProductsCount ?? 0,
+      ambiguousRowsCount: (u as { ambiguousRowsCount?: number }).ambiguousRowsCount ?? 0,
+      invalidRows: (u as { invalidRows?: number }).invalidRows ?? 0,
+      duplicateSkuRows: (u as { duplicateSkuRows?: number }).duplicateSkuRows ?? 0,
       successfulRows: u.successfulRows,
       failedRows: u.failedRows,
       stockIncreasesCount: u.stockIncreasesCount,
@@ -180,9 +427,15 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
         criticalStockCount,
         outOfStockCount,
         expiringSoonCount,
+        expiredCount,
         activeAlertsCount,
+        pendingDeliveriesCount: pendingDeliveries.length,
       },
+      categorySummaries: Array.from(categoryStatsMap.values()),
       productsNeedingReplenishment: needingReplenishment,
+      pendingDeliveries,
+      fastMovingProducts,
+      slowMovingProducts,
       recentMovements: recentMovements.map((m) => mapStockMovementDto(m, includeCosts)),
       recentUploads: uploadDtos,
       recentProducts,
@@ -190,11 +443,18 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
   });
 }
 
-export async function listInventoryCategoriesAndUnits(actor: AuthenticatedRequestUser) {
+export async function listInventoryCategoriesAndUnits(
+  actor: AuthenticatedRequestUser,
+  includeArchived = false
+) {
   return runWithRbacContext(actor, async (tx) => {
     const [categories, units] = await Promise.all([
       tx.inventoryCategory.findMany({
-        include: { _count: { select: { products: true } } },
+        where: includeArchived ? {} : { isActive: true },
+        include: {
+          parent: { select: { id: true, name: true } },
+          _count: { select: { products: true, subcategoryProducts: true } },
+        },
         orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
       }),
       tx.inventoryUnit.findMany({
@@ -202,15 +462,36 @@ export async function listInventoryCategoriesAndUnits(actor: AuthenticatedReques
       }),
     ]);
 
+    const mapped: InventoryCategoryDto[] = categories.map((c: any) => ({
+      id: c.id,
+      slug: c.slug,
+      name: c.name,
+      description: c.description ?? null,
+      parentId: c.parentId ?? null,
+      parentName: c.parent?.name ?? null,
+      groupKind: ((c.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+      isActive: c.isActive ?? true,
+      isSystem: c.isSystem ?? false,
+      displayOrder: c.displayOrder,
+      productCount: (c._count?.products ?? 0) + (c._count?.subcategoryProducts ?? 0),
+    }));
+
+    const byParent = new Map<string, InventoryCategoryDto[]>();
+    for (const item of mapped) {
+      if (item.parentId) {
+        const list = byParent.get(item.parentId) ?? [];
+        list.push(item);
+        byParent.set(item.parentId, list);
+      }
+    }
+
+    const enrichedCategories = mapped.map((item) => ({
+      ...item,
+      subcategories: item.parentId ? undefined : (byParent.get(item.id) ?? []),
+    }));
+
     return {
-      categories: categories.map((c) => ({
-        id: c.id,
-        slug: c.slug,
-        name: c.name,
-        description: c.description,
-        displayOrder: c.displayOrder,
-        productCount: c._count.products,
-      })),
+      categories: enrichedCategories,
       units: units.map((u) => ({
         id: u.id,
         code: u.code,
@@ -225,28 +506,258 @@ export async function listInventoryCategoriesAndUnits(actor: AuthenticatedReques
 
 export async function createInventoryCategory(params: {
   actor: AuthenticatedRequestUser;
-  input: { name: string; description?: string };
+  input: {
+    name: string;
+    description?: string;
+    parentId?: string | null;
+    groupKind?: CategoryGroupKind;
+  };
+  ipAddress?: string;
 }) {
-  const slug =
+  const baseSlug =
     params.input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '') || `cat-${Date.now()}`;
 
   return runWithRbacContext(params.actor, async (tx) => {
+    let parentGroupKind: CategoryGroupKind = params.input.groupKind ?? 'CUSTOM';
+    let slug = baseSlug;
+
+    if (params.input.parentId) {
+      const parent = await tx.inventoryCategory.findUnique({
+        where: { id: params.input.parentId },
+      });
+      if (!parent) {
+        throw new HttpError(404, 'Parent category not found.', 'CATEGORY_NOT_FOUND');
+      }
+      parentGroupKind = ((parent as { groupKind?: CategoryGroupKind }).groupKind ?? parentGroupKind);
+      slug = `${parent.slug}-${baseSlug}`.slice(0, 64);
+    }
+
     const existing = await tx.inventoryCategory.findUnique({ where: { slug } });
     if (existing) {
-      throw new HttpError(409, 'Category already exists.', 'DUPLICATE_CATEGORY');
+      throw new HttpError(409, 'Category or subcategory already exists.', 'DUPLICATE_CATEGORY');
     }
+
     const count = await tx.inventoryCategory.count();
-    return tx.inventoryCategory.create({
+    const created = await tx.inventoryCategory.create({
       data: {
         slug,
-        name: params.input.name,
-        description: params.input.description || null,
+        name: params.input.name.trim(),
+        description: params.input.description?.trim() || null,
+        parentId: params.input.parentId || null,
+        groupKind: parentGroupKind,
+        isActive: true,
+        isSystem: false,
         displayOrder: count + 1,
       },
     });
+
+    await recordAuditLog({
+      actorUserId: params.actor.id,
+      actorEmail: params.actor.email,
+      action: 'INVENTORY_CATEGORY_CREATED',
+      entityType: 'InventoryCategory',
+      entityId: created.id,
+      metadata: { name: created.name, parentId: created.parentId, groupKind: created.groupKind },
+      ipAddress: params.ipAddress,
+    });
+
+    return created;
+  });
+}
+
+export async function updateInventoryCategory(params: {
+  actor: AuthenticatedRequestUser;
+  categoryId: string;
+  input: {
+    name?: string;
+    description?: string | null;
+    isActive?: boolean;
+    moveProductsToCategoryId?: string;
+  };
+  ipAddress?: string;
+}) {
+  return runWithRbacContext(params.actor, async (tx) => {
+    const existing = await tx.inventoryCategory.findUnique({
+      where: { id: params.categoryId },
+    });
+    if (!existing) {
+      throw new HttpError(404, 'Category not found.', 'CATEGORY_NOT_FOUND');
+    }
+
+    let movedCount = 0;
+    if (params.input.moveProductsToCategoryId) {
+      if (params.input.moveProductsToCategoryId === params.categoryId) {
+        throw new HttpError(400, 'Please select a different destination category.', 'INVALID_DESTINATION_CATEGORY');
+      }
+      const target = await tx.inventoryCategory.findUnique({
+        where: { id: params.input.moveProductsToCategoryId },
+      });
+      if (!target) {
+        throw new HttpError(404, 'Destination category not found.', 'CATEGORY_NOT_FOUND');
+      }
+
+      if (existing.parentId) {
+        // Source is a subcategory
+        const destCategoryId = target.parentId ?? target.id;
+        const destSubcategoryId = target.parentId ? target.id : null;
+        const res = await tx.inventoryProduct.updateMany({
+          where: { OR: [{ subcategoryId: existing.id }, { categoryId: existing.id }] },
+          data: {
+            categoryId: destCategoryId,
+            subcategoryId: destSubcategoryId,
+            subcategory: target.parentId ? target.name : null,
+          },
+        });
+        movedCount = res.count;
+      } else {
+        // Source is a primary category
+        const destCategoryId = target.parentId ?? target.id;
+        const destSubcategoryId = target.parentId ? target.id : undefined;
+        const res = await tx.inventoryProduct.updateMany({
+          where: { categoryId: existing.id },
+          data: {
+            categoryId: destCategoryId,
+            ...(destSubcategoryId !== undefined
+              ? { subcategoryId: destSubcategoryId, subcategory: target.name }
+              : {}),
+          },
+        });
+        movedCount = res.count;
+      }
+    }
+
+    const updated = await tx.inventoryCategory.update({
+      where: { id: params.categoryId },
+      data: {
+        ...(params.input.name !== undefined ? { name: params.input.name.trim() } : {}),
+        ...(params.input.description !== undefined
+          ? { description: params.input.description?.trim() || null }
+          : {}),
+        ...(params.input.isActive !== undefined ? { isActive: params.input.isActive } : {}),
+      },
+    });
+
+    if (params.input.name && existing.parentId) {
+      await tx.inventoryProduct.updateMany({
+        where: { subcategoryId: existing.id },
+        data: { subcategory: params.input.name.trim() },
+      });
+    }
+
+    await recordAuditLog({
+      actorUserId: params.actor.id,
+      actorEmail: params.actor.email,
+      action: 'INVENTORY_CATEGORY_UPDATED',
+      entityType: 'InventoryCategory',
+      entityId: updated.id,
+      metadata: {
+        name: updated.name,
+        isActive: updated.isActive,
+        movedProductsCount: movedCount,
+      },
+      ipAddress: params.ipAddress,
+    });
+
+    return { category: updated, movedProductsCount: movedCount };
+  });
+}
+
+export async function listAdjustmentReasons(actor: AuthenticatedRequestUser): Promise<AdjustmentReasonDto[]> {
+  return runWithRbacContext(actor, async (tx) => {
+    const hasReasonModel = typeof (tx as { inventoryAdjustmentReason?: { findMany?: unknown } }).inventoryAdjustmentReason?.findMany === 'function';
+    if (!hasReasonModel) {
+      return ADJUSTMENT_REASON_OPTIONS.map((r, idx) => ({
+        id: r.code,
+        code: r.code,
+        label: r.label,
+        description: r.description,
+        defaultDirection: r.defaultDirection,
+        requiresExplanation: r.requiresExplanation,
+        isSystem: true,
+        isActive: true,
+        displayOrder: idx + 1,
+      }));
+    }
+
+    const rows = await tx.inventoryAdjustmentReason.findMany({
+      where: { isActive: true },
+      orderBy: [{ displayOrder: 'asc' }, { label: 'asc' }],
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      label: r.label,
+      description: r.description ?? null,
+      defaultDirection: (r.defaultDirection as 'INCREASE' | 'DECREASE' | 'ANY') || 'ANY',
+      requiresExplanation: r.requiresExplanation,
+      isSystem: r.isSystem,
+      isActive: r.isActive,
+      displayOrder: r.displayOrder,
+    }));
+  });
+}
+
+export async function createAdjustmentReason(params: {
+  actor: AuthenticatedRequestUser;
+  input: {
+    label: string;
+    description?: string;
+    defaultDirection?: 'INCREASE' | 'DECREASE' | 'ANY';
+    requiresExplanation?: boolean;
+  };
+  ipAddress?: string;
+}): Promise<AdjustmentReasonDto> {
+  const code =
+    params.input.label
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/(^_|_$)/g, '') || `CUSTOM_${Date.now()}`;
+
+  return runWithRbacContext(params.actor, async (tx) => {
+    const existing = await tx.inventoryAdjustmentReason.findUnique({ where: { code } });
+    if (existing) {
+      throw new HttpError(409, 'This adjustment reason already exists.', 'DUPLICATE_REASON');
+    }
+    const count = await tx.inventoryAdjustmentReason.count();
+    const created = await tx.inventoryAdjustmentReason.create({
+      data: {
+        code,
+        label: params.input.label.trim(),
+        description: params.input.description?.trim() || null,
+        defaultDirection: params.input.defaultDirection ?? 'ANY',
+        requiresExplanation: params.input.requiresExplanation ?? false,
+        isSystem: false,
+        isActive: true,
+        displayOrder: count + 1,
+      },
+    });
+
+    await recordAuditLog({
+      actorUserId: params.actor.id,
+      actorEmail: params.actor.email,
+      action: 'INVENTORY_REASON_CREATED',
+      entityType: 'InventoryAdjustmentReason',
+      entityId: created.id,
+      metadata: { code: created.code, label: created.label },
+      ipAddress: params.ipAddress,
+    });
+
+    return {
+      id: created.id,
+      code: created.code,
+      label: created.label,
+      description: created.description ?? null,
+      defaultDirection: (created.defaultDirection as 'INCREASE' | 'DECREASE' | 'ANY') || 'ANY',
+      requiresExplanation: created.requiresExplanation,
+      isSystem: created.isSystem,
+      isActive: created.isActive,
+      displayOrder: created.displayOrder,
+    };
   });
 }
 
@@ -278,6 +789,8 @@ export async function listInventoryProducts(
     pageSize?: number;
     search?: string;
     categoryId?: string;
+    subcategoryId?: string;
+    groupKind?: string;
     supplierId?: string;
     health?: string;
     active?: 'all' | 'active' | 'archived';
@@ -299,39 +812,66 @@ export async function listInventoryProducts(
       where.isActive = true;
     }
 
-    if (params.categoryId) where.categoryId = params.categoryId;
+    const andConditions: Prisma.InventoryProductWhereInput[] = [];
+    if (params.categoryId) {
+      andConditions.push({
+        OR: [
+          { categoryId: params.categoryId },
+          { subcategoryId: params.categoryId },
+          { category: { parentId: params.categoryId } },
+        ],
+      });
+    }
+    if (params.subcategoryId) {
+      andConditions.push({ subcategoryId: params.subcategoryId });
+    }
+    if (params.groupKind && ['FOOD_BEVERAGES', 'NON_FOOD', 'CUSTOM'].includes(params.groupKind)) {
+      andConditions.push({
+        category: { groupKind: params.groupKind as CategoryGroupKind },
+      });
+    }
     if (params.supplierId) where.primarySupplierId = params.supplierId;
 
     if (params.search && params.search.trim().length > 0) {
       const q = params.search.trim();
-      where.OR = [
+      const numericMatch = /^#?(\d+)$/.exec(q);
+      const orClause: Prisma.InventoryProductWhereInput[] = [
         { name: { contains: q, mode: 'insensitive' } },
-        { sku: { contains: q, mode: 'insensitive' } },
-        { barcode: { contains: q, mode: 'insensitive' } },
         { companyName: { contains: q, mode: 'insensitive' } },
         { brandName: { contains: q, mode: 'insensitive' } },
+        { sku: { contains: q, mode: 'insensitive' } },
+        { barcode: { contains: q, mode: 'insensitive' } },
+        { subcategory: { contains: q, mode: 'insensitive' } },
       ];
+      if (numericMatch) {
+        orClause.push({ productNumber: Number(numericMatch[1]) });
+      }
+      andConditions.push({ OR: orClause });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     const orderBy: Prisma.InventoryProductOrderByWithRelationInput =
-      params.sort === 'sku'
-        ? { sku: 'asc' }
-        : params.sort === 'stock_asc'
-          ? { currentQuantity: 'asc' }
-          : params.sort === 'stock_desc'
-            ? { currentQuantity: 'desc' }
-            : params.sort === 'updated'
-              ? { updatedAt: 'desc' }
-              : { name: 'asc' };
+      params.sort === 'number'
+        ? { productNumber: 'asc' }
+        : params.sort === 'sku'
+          ? { sku: 'asc' }
+          : params.sort === 'stock_asc'
+            ? { currentQuantity: 'asc' }
+            : params.sort === 'stock_desc'
+              ? { currentQuantity: 'desc' }
+              : params.sort === 'updated'
+                ? { updatedAt: 'desc' }
+                : { name: 'asc' };
 
-    // When filtering by computed health state, retrieve bounded candidate keys cleanly
     const allMatched = await tx.inventoryProduct.findMany({
       where,
       include: PRODUCT_INCLUDE,
       orderBy,
-      take: params.health ? 1000 : undefined,
+      take: params.health ? 1000 : pageSize,
       skip: params.health ? undefined : (page - 1) * pageSize,
-      ...(params.health ? {} : { take: pageSize }),
     });
 
     const mapped = allMatched.map((p) =>
@@ -386,7 +926,7 @@ export async function getInventoryProductDetail(actor: AuthenticatedRequestUser,
       tx.inventoryStockMovement.findMany({
         where: { productId },
         include: {
-          product: { include: { unit: true } },
+          product: { include: { unit: true, category: true, subcategoryRef: true } },
           employee: { select: { name: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -426,32 +966,33 @@ export async function createInventoryProduct(params: {
   actor: AuthenticatedRequestUser;
   input: Record<string, unknown> & {
     name: string;
-    sku: string;
+    sku?: string | null;
     barcode?: string | null;
     description?: string | null;
-    imageUrl?: string | null;
     categoryId: string;
+    subcategoryId?: string | null;
     subcategory?: string | null;
     productType?: string | null;
-    isActive: boolean;
+    isActive?: boolean;
     companyName: string;
-    brandName: string;
+    brandName?: string | null;
     variant?: string | null;
     manufacturerRef?: string | null;
-    purchaseCost: number;
-    sellingPrice: number;
+    purchaseCost?: number;
+    sellingPrice?: number;
     lastPurchasePrice?: number | null;
-    taxRatePercent: number;
-    openingQuantity: number;
+    taxRatePercent?: number;
+    openingQuantity?: number;
     currentQuantity?: number;
-    minimumStock: number;
-    criticalStock: number;
+    minimumStock?: number;
+    criticalStock?: number | null;
+    restockTarget?: number | null;
     maximumStock?: number | null;
-    reorderQuantity: number;
+    reorderQuantity?: number;
     unitId: string;
     primarySupplierId?: string | null;
     storageLocation?: string | null;
-    trackBatchExpiry: boolean;
+    trackBatchExpiry?: boolean;
     initialBatchNumber?: string | null;
     initialInvoiceNumber?: string | null;
     initialPurchaseDate?: string | null;
@@ -462,25 +1003,33 @@ export async function createInventoryProduct(params: {
 }): Promise<InventoryProductDto> {
   const { input, actor } = params;
   const includeCosts = canViewCosts(actor);
+  const resolvedSku = input.sku?.trim() || generateAutoSku();
+  const resolvedBrandName = input.brandName?.trim() || input.companyName.trim();
 
   return runWithRbacContext(actor, async (tx) => {
     const existingSku = await tx.inventoryProduct.findUnique({
-      where: { sku: input.sku },
+      where: { sku: resolvedSku },
     });
     if (existingSku) {
-      throw new HttpError(409, `SKU "${input.sku}" already exists in inventory.`, 'DUPLICATE_SKU');
+      throw new HttpError(409, `SKU "${resolvedSku}" already exists in inventory.`, 'DUPLICATE_SKU');
     }
 
-    const [unit, category, settings] = await Promise.all([
+    const [unit, category, subcategoryRow, settings] = await Promise.all([
       tx.inventoryUnit.findUnique({ where: { id: input.unitId } }),
       tx.inventoryCategory.findUnique({ where: { id: input.categoryId } }),
+      input.subcategoryId
+        ? tx.inventoryCategory.findUnique({ where: { id: input.subcategoryId } })
+        : Promise.resolve(null),
       tx.inventorySetting.findUnique({ where: { key: 'default' } }),
     ]);
 
     if (!unit) throw new HttpError(404, 'Selected unit does not exist.', 'UNIT_NOT_FOUND');
     if (!category) throw new HttpError(404, 'Selected category does not exist.', 'CATEGORY_NOT_FOUND');
+    if (input.subcategoryId && !subcategoryRow) {
+      throw new HttpError(404, 'Selected subcategory does not exist.', 'CATEGORY_NOT_FOUND');
+    }
 
-    const openingQty = fromMilliUnits(toMilliUnits(input.openingQuantity));
+    const openingQty = fromMilliUnits(toMilliUnits(input.openingQuantity ?? 0));
     const currentQty =
       input.currentQuantity !== undefined
         ? fromMilliUnits(toMilliUnits(input.currentQuantity))
@@ -494,27 +1043,39 @@ export async function createInventoryProduct(params: {
       );
     }
 
-    const purchaseCost = fromPaise(toPaise(input.purchaseCost));
-    const sellingPrice = fromPaise(toPaise(input.sellingPrice));
+    const purchaseCost = fromPaise(toPaise(input.purchaseCost ?? 0));
+    const sellingPrice = fromPaise(toPaise(input.sellingPrice ?? 0));
     const lastPurchasePrice =
       input.lastPurchasePrice !== undefined && input.lastPurchasePrice !== null
         ? fromPaise(toPaise(input.lastPurchasePrice))
         : purchaseCost;
 
+    const minStock = fromMilliUnits(
+      toMilliUnits(input.minimumStock ?? (settings ? toNum(settings.defaultMinimumStock) : 5))
+    );
+    const critStock = fromMilliUnits(
+      toMilliUnits(resolveCriticalThreshold(minStock, input.criticalStock))
+    );
+    const restockTarget =
+      input.restockTarget !== undefined && input.restockTarget !== null
+        ? fromMilliUnits(toMilliUnits(input.restockTarget))
+        : null;
+
     const created = await tx.inventoryProduct.create({
       data: {
-        name: input.name,
-        sku: input.sku,
+        name: input.name.trim(),
+        sku: resolvedSku,
         barcode: input.barcode || null,
         description: input.description || null,
-        imageUrl: input.imageUrl || null,
+        imageUrl: null,
         categoryId: input.categoryId,
-        subcategory: input.subcategory || null,
+        subcategoryId: subcategoryRow?.id ?? null,
+        subcategory: subcategoryRow?.name ?? input.subcategory ?? null,
         productType: input.productType || null,
-        isActive: input.isActive,
+        isActive: input.isActive ?? true,
 
-        companyName: input.companyName,
-        brandName: input.brandName,
+        companyName: input.companyName.trim(),
+        brandName: resolvedBrandName,
         variant: input.variant || null,
         manufacturerRef: input.manufacturerRef || null,
 
@@ -522,22 +1083,23 @@ export async function createInventoryProduct(params: {
         sellingPrice,
         lastPurchasePrice,
         averagePurchaseCost: purchaseCost,
-        taxRatePercent: input.taxRatePercent,
+        taxRatePercent: input.taxRatePercent ?? 0,
 
         openingQuantity: openingQty,
         currentQuantity: currentQty,
-        minimumStock: fromMilliUnits(toMilliUnits(input.minimumStock)),
-        criticalStock: fromMilliUnits(toMilliUnits(input.criticalStock)),
+        minimumStock: minStock,
+        criticalStock: critStock,
+        restockTarget,
         maximumStock:
           input.maximumStock !== undefined && input.maximumStock !== null
             ? fromMilliUnits(toMilliUnits(input.maximumStock))
             : null,
-        reorderQuantity: fromMilliUnits(toMilliUnits(input.reorderQuantity)),
+        reorderQuantity: fromMilliUnits(toMilliUnits(input.reorderQuantity ?? 0)),
         unitId: input.unitId,
 
         primarySupplierId: input.primarySupplierId || null,
         storageLocation: input.storageLocation || null,
-        trackBatchExpiry: input.trackBatchExpiry,
+        trackBatchExpiry: input.trackBatchExpiry ?? false,
         lastStockUpdatedAt: new Date(),
         createdById: actor.id,
         lastEditedById: actor.id,
@@ -549,6 +1111,9 @@ export async function createInventoryProduct(params: {
       await tx.inventoryStockMovement.create({
         data: {
           productId: created.id,
+          productNameSnapshot: created.name,
+          companyNameSnapshot: created.companyName,
+          productNumberSnapshot: created.productNumber ?? 0,
           movementType: StockMovementType.OPENING_STOCK,
           previousQuantity: 0,
           quantityChange: currentQty,
@@ -598,7 +1163,12 @@ export async function createInventoryProduct(params: {
       action: 'INVENTORY_PRODUCT_CREATED',
       entityType: 'InventoryProduct',
       entityId: created.id,
-      metadata: { sku: created.sku, name: created.name, openingQty: currentQty },
+      metadata: {
+        productNumber: created.productNumber,
+        companyName: created.companyName,
+        name: created.name,
+        openingQty: currentQty,
+      },
       ipAddress: params.ipAddress,
     });
 
@@ -639,19 +1209,70 @@ export async function updateInventoryProductMetadata(params: {
       }
     }
 
+    let resolvedSubcategoryName: string | null | undefined;
+    if (input.subcategoryId !== undefined) {
+      if (input.subcategoryId) {
+        const sub = await tx.inventoryCategory.findUnique({
+          where: { id: input.subcategoryId as string },
+        });
+        if (!sub) throw new HttpError(404, 'Selected subcategory does not exist.', 'CATEGORY_NOT_FOUND');
+        resolvedSubcategoryName = sub.name;
+      } else {
+        resolvedSubcategoryName = null;
+      }
+    }
+
+    const nextMinimum =
+      input.minimumStock !== undefined
+        ? fromMilliUnits(toMilliUnits(input.minimumStock as number))
+        : toNum(existing.minimumStock);
+    const nextCritical =
+      input.criticalStock !== undefined
+        ? fromMilliUnits(
+            toMilliUnits(
+              resolveCriticalThreshold(
+                nextMinimum,
+                input.criticalStock as number | null | undefined
+              )
+            )
+          )
+        : input.minimumStock !== undefined
+          ? fromMilliUnits(toMilliUnits(resolveCriticalThreshold(nextMinimum, null)))
+          : undefined;
+
     // Notice: currentQuantity is intentionally NEVER included in direct product metadata updates
     const updateData: Prisma.InventoryProductUpdateInput = {
-      ...(input.name !== undefined ? { name: input.name as string } : {}),
-      ...(input.sku !== undefined ? { sku: input.sku as string } : {}),
+      ...(input.name !== undefined ? { name: (input.name as string).trim() } : {}),
+      ...(input.sku !== undefined && typeof input.sku === 'string' && input.sku.trim().length > 0
+        ? { sku: input.sku.trim() }
+        : {}),
       ...(input.barcode !== undefined ? { barcode: (input.barcode as string) || null } : {}),
       ...(input.description !== undefined ? { description: (input.description as string) || null } : {}),
-      ...(input.imageUrl !== undefined ? { imageUrl: (input.imageUrl as string) || null } : {}),
       ...(input.categoryId !== undefined ? { category: { connect: { id: input.categoryId as string } } } : {}),
-      ...(input.subcategory !== undefined ? { subcategory: (input.subcategory as string) || null } : {}),
+      ...(input.subcategoryId !== undefined
+        ? input.subcategoryId
+          ? {
+              subcategoryRef: { connect: { id: input.subcategoryId as string } },
+              subcategory: resolvedSubcategoryName ?? null,
+            }
+          : {
+              subcategoryRef: { disconnect: true },
+              subcategory: null,
+            }
+        : input.subcategory !== undefined
+          ? { subcategory: (input.subcategory as string) || null }
+          : {}),
       ...(input.productType !== undefined ? { productType: (input.productType as string) || null } : {}),
       ...(input.isActive !== undefined ? { isActive: Boolean(input.isActive) } : {}),
-      ...(input.companyName !== undefined ? { companyName: input.companyName as string } : {}),
-      ...(input.brandName !== undefined ? { brandName: input.brandName as string } : {}),
+      ...(input.companyName !== undefined
+        ? {
+            companyName: (input.companyName as string).trim(),
+            ...(input.brandName === undefined ? { brandName: (input.companyName as string).trim() } : {}),
+          }
+        : {}),
+      ...(input.brandName !== undefined && input.brandName !== null
+        ? { brandName: (input.brandName as string).trim() }
+        : {}),
       ...(input.variant !== undefined ? { variant: (input.variant as string) || null } : {}),
       ...(input.manufacturerRef !== undefined ? { manufacturerRef: (input.manufacturerRef as string) || null } : {}),
       ...(input.purchaseCost !== undefined
@@ -661,11 +1282,15 @@ export async function updateInventoryProductMetadata(params: {
         ? { sellingPrice: fromPaise(toPaise(input.sellingPrice as number)) }
         : {}),
       ...(input.taxRatePercent !== undefined ? { taxRatePercent: Number(input.taxRatePercent) } : {}),
-      ...(input.minimumStock !== undefined
-        ? { minimumStock: fromMilliUnits(toMilliUnits(input.minimumStock as number)) }
-        : {}),
-      ...(input.criticalStock !== undefined
-        ? { criticalStock: fromMilliUnits(toMilliUnits(input.criticalStock as number)) }
+      ...(input.minimumStock !== undefined ? { minimumStock: nextMinimum } : {}),
+      ...(nextCritical !== undefined ? { criticalStock: nextCritical } : {}),
+      ...(input.restockTarget !== undefined
+        ? {
+            restockTarget:
+              input.restockTarget === null
+                ? null
+                : fromMilliUnits(toMilliUnits(input.restockTarget as number)),
+          }
         : {}),
       ...(input.maximumStock !== undefined
         ? {
@@ -707,7 +1332,7 @@ export async function updateInventoryProductMetadata(params: {
       action: 'INVENTORY_PRODUCT_UPDATED',
       entityType: 'InventoryProduct',
       entityId: updated.id,
-      metadata: { sku: updated.sku, version: updated.version },
+      metadata: { productNumber: updated.productNumber, name: updated.name, version: updated.version },
       ipAddress: params.ipAddress,
     });
 
@@ -768,6 +1393,7 @@ export async function adjustProductStock(params: {
     expectedVersion: number;
     reasonCode: string;
     notes?: string;
+    isReusableReturn?: boolean;
   };
   ipAddress?: string;
 }): Promise<{ product: InventoryProductDto; movement: StockMovementDto }> {
@@ -775,12 +1401,13 @@ export async function adjustProductStock(params: {
   const includeCosts = canViewCosts(actor);
 
   return runWithRbacContext(actor, async (tx) => {
-    const [current, settings] = await Promise.all([
+    const [current, settings, reasonInfo] = await Promise.all([
       tx.inventoryProduct.findUnique({
         where: { id: productId },
         include: PRODUCT_INCLUDE,
       }),
       tx.inventorySetting.findUnique({ where: { key: 'default' } }),
+      resolveAdjustmentReasonInfo(tx, input.reasonCode),
     ]);
 
     if (!current) {
@@ -790,11 +1417,36 @@ export async function adjustProductStock(params: {
       throw new HttpError(400, 'Cannot adjust stock on an archived product.', 'PRODUCT_ARCHIVED');
     }
 
+    if (current.version !== input.expectedVersion) {
+      throw new HttpError(
+        409,
+        'Another team member updated this item just before your save. Please refresh to see the latest count before reapplying.',
+        'CONCURRENT_MODIFICATION',
+        { latestQuantity: toNum(current.currentQuantity), latestVersion: current.version }
+      );
+    }
+
     if (!current.unit.allowDecimal && !Number.isInteger(input.quantityValue)) {
       throw new HttpError(
         400,
         `Unit "${current.unit.name}" requires whole number quantities.`,
         'DECIMAL_NOT_ALLOWED_FOR_UNIT'
+      );
+    }
+
+    if (reasonInfo.code === 'NEW_PURCHASE') {
+      throw new HttpError(
+        400,
+        'Creating a purchase record does not increase stock until items are physically delivered. Use Purchase List -> Receive Stock, or select "Stock received".',
+        'PURCHASE_REQUIRES_RECEIPT'
+      );
+    }
+
+    if (reasonInfo.requiresExplanation && (!input.notes || input.notes.trim().length < 3)) {
+      throw new HttpError(
+        400,
+        `Please enter a brief explanation note for "${reasonInfo.label}".`,
+        'EXPLANATION_REQUIRED'
       );
     }
 
@@ -833,6 +1485,34 @@ export async function adjustProductStock(params: {
       );
     }
 
+    if (reasonInfo.code === 'CUSTOMER_RETURN') {
+      if (input.isReusableReturn === false) {
+        throw new HttpError(
+          400,
+          'Opened or unusable returns cannot be added back to usable stock. Please record them under Damaged products or Wastage / spoilage.',
+          'UNUSABLE_RETURN_CANNOT_RESTOCK'
+        );
+      }
+      if (deltaMilli < 0) {
+        throw new HttpError(
+          400,
+          'Customer returns only add sealed/reusable items back to stock. To remove damaged goods, select Damaged products.',
+          'CUSTOMER_RETURN_MUST_INCREASE'
+        );
+      }
+    }
+
+    if (
+      ['DAMAGED_PRODUCTS', 'EXPIRED_PRODUCTS', 'WASTAGE', 'INTERNAL_CONSUMPTION'].includes(reasonInfo.code) &&
+      deltaMilli > 0
+    ) {
+      throw new HttpError(
+        400,
+        `Reason "${reasonInfo.label}" is for stock reductions and cannot increase usable stock.`,
+        'DECREASE_ONLY_REASON'
+      );
+    }
+
     // Optimistic concurrency lock: fails cleanly if another staff member saved first
     const lockResult = await tx.inventoryProduct.updateMany({
       where: {
@@ -856,12 +1536,14 @@ export async function adjustProductStock(params: {
       );
     }
 
-    const reasonInfo = resolveAdjustmentReasonText(input.reasonCode, input.notes);
     const movementType = reasonInfo.movementTypeFor(deltaMilli, input.mode);
 
     const movementRow = await tx.inventoryStockMovement.create({
       data: {
         productId,
+        productNameSnapshot: current.name,
+        companyNameSnapshot: current.companyName,
+        productNumberSnapshot: current.productNumber ?? 0,
         movementType,
         previousQuantity: fromMilliUnits(prevMilli),
         quantityChange: fromMilliUnits(deltaMilli),
@@ -873,7 +1555,7 @@ export async function adjustProductStock(params: {
         employeeEmail: actor.email,
       },
       include: {
-        product: { include: { unit: true } },
+        product: { include: { unit: true, category: true, subcategoryRef: true } },
         employee: { select: { name: true } },
       },
     });
@@ -897,7 +1579,8 @@ export async function adjustProductStock(params: {
       entityType: 'InventoryProduct',
       entityId: productId,
       metadata: {
-        sku: refreshed.sku,
+        productNumber: refreshed.productNumber,
+        name: refreshed.name,
         mode: input.mode,
         previousQuantity: fromMilliUnits(prevMilli),
         finalQuantity: fromMilliUnits(nextMilli),
@@ -941,6 +1624,7 @@ export async function listStockAlerts(
         product: {
           include: {
             category: true,
+            subcategoryRef: true,
             unit: true,
             primarySupplier: true,
           },
@@ -951,16 +1635,21 @@ export async function listStockAlerts(
       take: 250,
     });
 
-    return alerts.map((a) => ({
+    return alerts.map((a: any) => ({
       id: a.id,
       productId: a.productId,
+      productNumber: a.product.productNumber ?? 0,
       productName: a.product.name,
+      companyName: a.product.companyName ?? '',
       productSku: a.product.sku,
       categoryName: a.product.category.name,
+      categoryGroupKind: ((a.product.category?.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+      subcategoryName: a.product.subcategoryRef?.name ?? a.product.subcategory ?? null,
       unitAbbreviation: a.product.unit.abbreviation,
       currentQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.currentQuantity))),
       minimumStock: fromMilliUnits(toMilliUnits(toNum(a.product.minimumStock))),
       criticalStock: fromMilliUnits(toMilliUnits(toNum(a.product.criticalStock))),
+      restockTarget: a.product.restockTarget !== null && a.product.restockTarget !== undefined ? toNum(a.product.restockTarget) : null,
       reorderQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.reorderQuantity))),
       supplierId: a.product.primarySupplierId,
       supplierName: a.product.primarySupplier?.name ?? null,
@@ -1021,6 +1710,9 @@ export async function listStockMovements(
     page?: number;
     pageSize?: number;
     productId?: string;
+    categoryId?: string;
+    groupKind?: string;
+    reason?: string;
     movementType?: string;
     search?: string;
     fromDate?: string;
@@ -1033,18 +1725,47 @@ export async function listStockMovements(
 
   return runWithRbacContext(actor, async (tx) => {
     const where: Prisma.InventoryStockMovementWhereInput = {};
+    const andConditions: Prisma.InventoryStockMovementWhereInput[] = [];
+
     if (params.productId) where.productId = params.productId;
     if (params.movementType) {
       where.movementType = params.movementType as StockMovementType;
     }
+    if (params.reason) {
+      andConditions.push({ reason: { contains: params.reason.trim(), mode: 'insensitive' } });
+    }
+    if (params.categoryId) {
+      andConditions.push({
+        product: {
+          OR: [
+            { categoryId: params.categoryId },
+            { subcategoryId: params.categoryId },
+            { category: { parentId: params.categoryId } },
+          ],
+        },
+      });
+    }
+    if (params.groupKind && ['FOOD_BEVERAGES', 'NON_FOOD', 'CUSTOM'].includes(params.groupKind)) {
+      andConditions.push({
+        product: { category: { groupKind: params.groupKind as CategoryGroupKind } },
+      });
+    }
     if (params.search && params.search.trim().length > 0) {
       const q = params.search.trim();
-      where.OR = [
-        { reason: { contains: q, mode: 'insensitive' } },
-        { employeeEmail: { contains: q, mode: 'insensitive' } },
-        { product: { name: { contains: q, mode: 'insensitive' } } },
-        { product: { sku: { contains: q, mode: 'insensitive' } } },
-      ];
+      andConditions.push({
+        OR: [
+          { reason: { contains: q, mode: 'insensitive' } },
+          { employeeEmail: { contains: q, mode: 'insensitive' } },
+          { productNameSnapshot: { contains: q, mode: 'insensitive' } },
+          { companyNameSnapshot: { contains: q, mode: 'insensitive' } },
+          { product: { name: { contains: q, mode: 'insensitive' } } },
+          { product: { companyName: { contains: q, mode: 'insensitive' } } },
+          { product: { sku: { contains: q, mode: 'insensitive' } } },
+        ],
+      });
+    }
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
     if (params.fromDate || params.toDate) {
       where.createdAt = {
@@ -1057,7 +1778,7 @@ export async function listStockMovements(
       tx.inventoryStockMovement.findMany({
         where,
         include: {
-          product: { include: { unit: true } },
+          product: { include: { unit: true, category: true, subcategoryRef: true } },
           employee: { select: { name: true } },
         },
         orderBy: { createdAt: 'desc' },

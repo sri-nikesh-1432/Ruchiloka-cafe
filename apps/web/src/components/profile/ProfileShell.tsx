@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Calendar, LogOut, ShieldCheck, ShoppingBag, User } from 'lucide-react';
+import { Calendar, LogOut, ShoppingBag, User } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 
 export function ProfileShell({
@@ -63,15 +63,6 @@ export function ProfileShell({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {user.role === 'ADMIN' && (
-              <Link
-                href="/admin"
-                className="inline-flex items-center gap-1.5 rounded-full border border-cognac/35 bg-cognac-light/25 px-4 py-2 text-xs font-semibold text-dark-brown hover:bg-cognac-light/40"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-cognac" />
-                Admin Dashboard
-              </Link>
-            )}
             <button
               type="button"
               onClick={() => void logout()}

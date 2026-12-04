@@ -6,21 +6,25 @@ import {
 } from '@prisma/client';
 import {
   computeStockHealth,
+  computeSuggestedPurchaseQty,
   computeValuationInr,
   fromMilliUnits,
   fromPaise,
   hasPermission,
+  resolveCriticalThreshold,
   sumMoneyInr,
   toMilliUnits,
   toPaise,
+  type CategoryGroupKind,
   type PurchaseDto,
+  type PurchaseListSuggestionDto,
   type SupplierDto,
 } from '@ruchiloka/shared';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext } from '../../lib/rlsContext';
 import type { AuthenticatedRequestUser } from '../../middleware/auth';
 import { recordAuditLog } from '../audit/audit.service';
-import { syncAlertsForProduct, toNum } from './inventory.helpers';
+import { PRODUCT_INCLUDE, syncAlertsForProduct, toNum } from './inventory.helpers';
 
 function canViewCosts(actor: AuthenticatedRequestUser): boolean {
   return Boolean(actor.staff?.isSuperAdmin || hasPermission(actor.staff?.permissions, 'inventory.cost.view'));
@@ -167,166 +171,509 @@ export async function updateInventorySupplier(params: {
   });
 }
 
-function mapPurchaseDto(
-  row: {
-    id: string;
-    purchaseNumber: string;
-    supplierId: string;
-    invoiceNumber: string | null;
-    purchaseDate: Date;
-    status: PurchaseStatus;
-    totalAmount: unknown;
-    notes: string | null;
-    createdAt: Date;
-    receivedAt: Date | null;
-    supplier: { name: string; company: string };
-    createdBy: { email: string };
-    receivedBy: { email: string } | null;
-    items: Array<{
-      id: string;
-      productId: string;
-      quantity: unknown;
-      unitCost: unknown;
-      lineTotal: unknown;
-      batchNumber: string | null;
-      manufacturingDate: Date | null;
-      expiryDate: Date | null;
-      product: { name: string; sku: string; unit: { abbreviation: string } };
-    }>;
+const PURCHASE_INCLUDE = {
+  supplier: true,
+  createdBy: { select: { email: true } },
+  confirmedBy: { select: { email: true } },
+  orderedBy: { select: { email: true } },
+  receivedBy: { select: { email: true } },
+  cancelledBy: { select: { email: true } },
+  items: {
+    include: {
+      product: { include: { unit: true, category: true, subcategoryRef: true } },
+    },
   },
-  includeCosts: boolean
-): PurchaseDto {
+  receipts: {
+    include: {
+      receivedBy: { select: { email: true } },
+      items: {
+        include: {
+          product: { include: { unit: true } },
+        },
+      },
+    },
+    orderBy: { receivedAt: 'desc' as const },
+  },
+};
+
+function mapPurchaseDto(row: any, includeCosts: boolean): PurchaseDto {
   return {
     id: row.id,
     purchaseNumber: row.purchaseNumber,
-    supplierId: row.supplierId,
-    supplierName: row.supplier.name,
-    supplierCompany: row.supplier.company,
-    invoiceNumber: row.invoiceNumber,
+    purchaseTitle: row.purchaseTitle ?? null,
+    supplierId: row.supplierId ?? null,
+    supplierName: row.supplier?.name ?? null,
+    supplierCompany: row.supplier?.company ?? null,
+    invoiceNumber: row.invoiceNumber ?? null,
     purchaseDate: row.purchaseDate.toISOString().slice(0, 10),
     status: row.status,
     totalAmount: includeCosts ? fromPaise(toPaise(toNum(row.totalAmount))) : null,
-    notes: row.notes,
-    createdByEmail: row.createdBy.email,
+    notes: row.notes ?? null,
+    createdByEmail: row.createdBy?.email ?? '',
+    confirmedByEmail: row.confirmedBy?.email ?? null,
+    confirmedAt: row.confirmedAt?.toISOString() ?? null,
+    orderedByEmail: row.orderedBy?.email ?? null,
+    orderedAt: row.orderedAt?.toISOString() ?? null,
     receivedByEmail: row.receivedBy?.email ?? null,
     receivedAt: row.receivedAt?.toISOString() ?? null,
+    cancelledByEmail: row.cancelledBy?.email ?? null,
+    cancelledAt: row.cancelledAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
-    items: row.items.map((item) => ({
-      id: item.id,
-      productId: item.productId,
-      productName: item.product.name,
-      productSku: item.product.sku,
-      unitAbbreviation: item.product.unit.abbreviation,
-      quantity: fromMilliUnits(toMilliUnits(toNum(item.quantity))),
-      unitCost: includeCosts ? fromPaise(toPaise(toNum(item.unitCost))) : null,
-      lineTotal: includeCosts ? fromPaise(toPaise(toNum(item.lineTotal))) : null,
-      batchNumber: item.batchNumber,
-      manufacturingDate: item.manufacturingDate?.toISOString().slice(0, 10) ?? null,
-      expiryDate: item.expiryDate?.toISOString().slice(0, 10) ?? null,
+    items: (row.items ?? []).map((item: any) => {
+      const ordered = fromMilliUnits(toMilliUnits(toNum(item.quantity)));
+      const received = fromMilliUnits(toMilliUnits(toNum(item.receivedQuantity ?? 0)));
+      const rejected = fromMilliUnits(toMilliUnits(toNum(item.rejectedQuantity ?? 0)));
+      const remaining = Math.max(0, fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received)));
+      return {
+        id: item.id,
+        productId: item.productId,
+        productNumber: item.product.productNumber ?? 0,
+        productName: item.product.name,
+        companyName: item.product.companyName ?? '',
+        productSku: item.product.sku,
+        categoryGroupKind: ((item.product.category?.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+        categoryName: item.product.category?.name ?? 'General',
+        subcategoryName: item.product.subcategoryRef?.name ?? item.product.subcategory ?? null,
+        unitAbbreviation: item.product.unit.abbreviation,
+        quantity: ordered,
+        receivedQuantity: received,
+        rejectedQuantity: rejected,
+        remainingQuantity: remaining,
+        unitCost: includeCosts ? fromPaise(toPaise(toNum(item.unitCost))) : null,
+        lineTotal: includeCosts ? fromPaise(toPaise(toNum(item.lineTotal))) : null,
+        batchNumber: item.batchNumber ?? null,
+        manufacturingDate: item.manufacturingDate?.toISOString().slice(0, 10) ?? null,
+        expiryDate: item.expiryDate?.toISOString().slice(0, 10) ?? null,
+        notes: item.notes ?? null,
+      };
+    }),
+    receipts: (row.receipts ?? []).map((r: any) => ({
+      id: r.id,
+      receiptNumber: r.receiptNumber,
+      notes: r.notes ?? null,
+      receivedByEmail: r.receivedBy?.email ?? '',
+      receivedAt: r.receivedAt.toISOString(),
+      items: (r.items ?? []).map((ri: any) => ({
+        id: ri.id,
+        purchaseItemId: ri.purchaseItemId,
+        productId: ri.productId,
+        productNumber: ri.product.productNumber ?? 0,
+        productName: ri.product.name,
+        companyName: ri.product.companyName ?? '',
+        unitAbbreviation: ri.product.unit.abbreviation,
+        quantityReceived: fromMilliUnits(toMilliUnits(toNum(ri.quantityReceived))),
+        quantityRejected: fromMilliUnits(toMilliUnits(toNum(ri.quantityRejected))),
+        rejectionReason: ri.rejectionReason ?? null,
+        unitCost: includeCosts && ri.unitCost !== null ? fromPaise(toPaise(toNum(ri.unitCost))) : null,
+      })),
     })),
   };
 }
 
-async function applyReceivedPurchaseToStock(
-  tx: Prisma.TransactionClient,
-  purchaseId: string,
+export async function getPurchaseListSuggestions(
   actor: AuthenticatedRequestUser
-) {
-  const purchase = await tx.inventoryPurchase.findUniqueOrThrow({
-    where: { id: purchaseId },
-    include: {
-      items: {
-        include: { product: { include: { unit: true } } },
-      },
-    },
+): Promise<PurchaseListSuggestionDto[]> {
+  const includeCosts = canViewCosts(actor);
+  return runWithRbacContext(actor, async (tx) => {
+    const [products, openPurchases] = await Promise.all([
+      tx.inventoryProduct.findMany({
+        where: { isActive: true },
+        include: {
+          ...PRODUCT_INCLUDE,
+          category: { include: { parent: true } },
+        },
+        orderBy: [{ productNumber: 'asc' }, { name: 'asc' }],
+      }),
+      tx.inventoryPurchase.findMany({
+        where: {
+          status: {
+            in: [PurchaseStatus.CONFIRMED, PurchaseStatus.ORDERED, PurchaseStatus.PARTIALLY_RECEIVED],
+          },
+        },
+        include: { items: true },
+      }),
+    ]);
+
+    const pendingByProductMilli = new Map<string, number>();
+    for (const pur of openPurchases) {
+      for (const item of pur.items) {
+        const remMilli = Math.max(
+          0,
+          toMilliUnits(toNum(item.quantity)) - toMilliUnits(toNum((item as { receivedQuantity?: unknown }).receivedQuantity ?? 0))
+        );
+        if (remMilli > 0) {
+          pendingByProductMilli.set(
+            item.productId,
+            (pendingByProductMilli.get(item.productId) ?? 0) + remMilli
+          );
+        }
+      }
+    }
+
+    const suggestions: PurchaseListSuggestionDto[] = [];
+    for (const p of products) {
+      const currentQty = toNum(p.currentQuantity);
+      const minStock = toNum(p.minimumStock);
+      const critStock = resolveCriticalThreshold(minStock, toNum(p.criticalStock));
+      const restockTarget = p.restockTarget !== null && p.restockTarget !== undefined ? toNum(p.restockTarget) : null;
+      const pendingQty = fromMilliUnits(pendingByProductMilli.get(p.id) ?? 0);
+
+      const health = computeStockHealth(currentQty, minStock, critStock);
+      let suggested = computeSuggestedPurchaseQty({
+        currentQty,
+        minStock,
+        restockTarget,
+        pendingOrderedQty: pendingQty,
+      });
+
+      if (suggested <= 0 && health !== 'HEALTHY' && toNum(p.reorderQuantity) > 0 && pendingQty === 0) {
+        suggested = fromMilliUnits(toMilliUnits(toNum(p.reorderQuantity)));
+      }
+
+      if (suggested <= 0 && health === 'HEALTHY') continue;
+      if (suggested <= 0 && pendingQty > 0) continue;
+      if (suggested <= 0) continue;
+
+      const parentCat = (p.category as { parent?: { id: string; name: string; groupKind?: string } | null }).parent ?? p.category;
+      const estCost = includeCosts ? fromPaise(toPaise(toNum(p.purchaseCost))) : null;
+
+      suggestions.push({
+        productId: p.id,
+        productNumber: p.productNumber ?? 0,
+        productName: p.name,
+        companyName: p.companyName,
+        categoryId: parentCat.id,
+        categoryName: parentCat.name,
+        categoryGroupKind: (((parentCat as { groupKind?: string | null }).groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+        subcategoryId: p.subcategoryId ?? null,
+        subcategoryName: p.subcategoryRef?.name ?? p.subcategory ?? null,
+        unitId: p.unitId,
+        unitAbbreviation: p.unit.abbreviation,
+        currentQuantity: currentQty,
+        minimumStock: minStock,
+        criticalStock: critStock,
+        restockTarget,
+        pendingOrderedQuantity: pendingQty,
+        suggestedQuantity: suggested,
+        estimatedUnitCost: estCost,
+        estimatedLineTotal: includeCosts && estCost !== null ? computeValuationInr(estCost, suggested) : null,
+        supplierId: p.primarySupplierId ?? null,
+        supplierName: p.primarySupplier?.name ?? null,
+        stockHealth: health,
+        priority: health === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : health === 'CRITICAL' ? 'CRITICAL' : 'LOW',
+      });
+    }
+
+    const priorityRank = { OUT_OF_STOCK: 0, CRITICAL: 1, LOW: 2 };
+    suggestions.sort((a, b) => {
+      const diff = priorityRank[a.priority] - priorityRank[b.priority];
+      return diff !== 0 ? diff : a.productNumber - b.productNumber;
+    });
+
+    return suggestions;
   });
+}
+
+export async function exportPurchaseListFile(params: {
+  actor: AuthenticatedRequestUser;
+  format: 'xlsx' | 'csv';
+}): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
+  const includeCosts = canViewCosts(params.actor);
+  const suggestions = await getPurchaseListSuggestions(params.actor);
+  const Excel = (await import('exceljs')).default ?? (await import('exceljs'));
+  const workbook = new Excel.Workbook();
+  const sheet = workbook.addWorksheet('Purchase List');
+
+  const cols = [
+    { header: 'Group', key: 'group', width: 18 },
+    { header: 'Product #', key: 'productNumber', width: 12 },
+    { header: 'Company Name', key: 'companyName', width: 22 },
+    { header: 'Product Name', key: 'productName', width: 28 },
+    { header: 'Category / Subcategory', key: 'subcategory', width: 22 },
+    { header: 'Status', key: 'priority', width: 16 },
+    { header: 'Current Stock', key: 'currentStock', width: 15 },
+    { header: 'Target / Min Stock', key: 'targetStock', width: 18 },
+    { header: 'Already Ordered', key: 'pending', width: 16 },
+    { header: 'Order Quantity', key: 'suggestedQuantity', width: 16 },
+    { header: 'Unit', key: 'unit', width: 10 },
+    ...(includeCosts
+      ? [
+          { header: 'Est. Unit Cost (INR)', key: 'estimatedUnitCost', width: 18 },
+          { header: 'Est. Total (INR)', key: 'estimatedLineTotal', width: 18 },
+        ]
+      : []),
+  ];
+  sheet.columns = cols;
+
+  for (const s of suggestions) {
+    sheet.addRow({
+      group: s.categoryGroupKind === 'NON_FOOD' ? 'Non-Food' : s.categoryGroupKind === 'FOOD_BEVERAGES' ? 'Food & Beverages' : s.categoryName,
+      productNumber: s.productNumber,
+      companyName: s.companyName,
+      productName: s.productName,
+      subcategory: s.subcategoryName ? `${s.categoryName} / ${s.subcategoryName}` : s.categoryName,
+      priority: s.priority.replace('_', ' '),
+      currentStock: s.currentQuantity,
+      targetStock: s.restockTarget ?? s.minimumStock,
+      pending: s.pendingOrderedQuantity,
+      suggestedQuantity: s.suggestedQuantity,
+      unit: s.unitAbbreviation,
+      ...(includeCosts
+        ? {
+            estimatedUnitCost: s.estimatedUnitCost ?? 0,
+            estimatedLineTotal: s.estimatedLineTotal ?? 0,
+          }
+        : {}),
+    });
+  }
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  if (params.format === 'csv') {
+    const buf = await workbook.csv.writeBuffer();
+    return {
+      buffer: Buffer.from(buf),
+      filename: `ruchiloka-purchase-list-${stamp}.csv`,
+      mimeType: 'text/csv; charset=utf-8',
+    };
+  }
+
+  sheet.getRow(1).font = { bold: true, color: { argb: 'FF24160E' } };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1E6D2' } };
+  const buf = await workbook.xlsx.writeBuffer();
+  return {
+    buffer: Buffer.from(buf),
+    filename: `ruchiloka-purchase-list-${stamp}.xlsx`,
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+}
+
+async function applyPurchaseReceiptLinesInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    purchase: any;
+    actor: AuthenticatedRequestUser;
+    idempotencyKey?: string;
+    notes?: string;
+    lines: Array<{
+      purchaseItemId: string;
+      quantityReceived: number;
+      quantityRejected?: number;
+      rejectionReason?: string;
+      unitCost?: number;
+      batchNumber?: string;
+      manufacturingDate?: string;
+      expiryDate?: string;
+    }>;
+  }
+): Promise<void> {
+  const { purchase, actor, lines, idempotencyKey, notes } = params;
+
+  if (idempotencyKey) {
+    const existingReceipt = await tx.inventoryPurchaseReceipt.findUnique({
+      where: { idempotencyKey },
+    });
+    if (existingReceipt) {
+      // Idempotent duplicate delivery prevention: do not double-add stock
+      return;
+    }
+  }
 
   const settings = await tx.inventorySetting.findUnique({ where: { key: 'default' } });
   const expiryWarningDays = settings?.expiryWarningDays ?? 14;
+  const itemById = new Map<string, any>(purchase.items.map((it: any) => [it.id, it]));
 
-  for (const item of purchase.items) {
+  const receiptItemCreates: Array<{
+    purchaseItemId: string;
+    productId: string;
+    quantityReceived: number;
+    quantityRejected: number;
+    rejectionReason: string | null;
+    unitCost: number | null;
+  }> = [];
+
+  for (const line of lines) {
+    const purchaseItem = itemById.get(line.purchaseItemId);
+    if (!purchaseItem) {
+      throw new HttpError(404, 'Purchase line item was not found on this order.', 'PURCHASE_ITEM_NOT_FOUND');
+    }
+
+    const orderedMilli = toMilliUnits(toNum(purchaseItem.quantity));
+    const prevReceivedMilli = toMilliUnits(toNum(purchaseItem.receivedQuantity ?? 0));
+    const remainingMilli = Math.max(0, orderedMilli - prevReceivedMilli);
+
+    const recvQty = fromMilliUnits(toMilliUnits(line.quantityReceived ?? 0));
+    const rejQty = fromMilliUnits(toMilliUnits(line.quantityRejected ?? 0));
+    const recvMilli = toMilliUnits(recvQty);
+    const rejMilli = toMilliUnits(rejQty);
+
+    if (recvMilli === 0 && rejMilli === 0) {
+      continue;
+    }
+
+    if (recvMilli > remainingMilli) {
+      throw new HttpError(
+        400,
+        `Cannot receive ${recvQty} for "${purchaseItem.product.name}"; only ${fromMilliUnits(remainingMilli)} ${purchaseItem.product.unit.abbreviation} remaining to deliver.`,
+        'EXCEEDS_REMAINING_QUANTITY'
+      );
+    }
+
     const product = await tx.inventoryProduct.findUniqueOrThrow({
-      where: { id: item.productId },
+      where: { id: purchaseItem.productId },
       include: { unit: true },
     });
 
-    const prevQty = toNum(product.currentQuantity);
-    const recvQty = toNum(item.quantity);
-    const prevMilli = toMilliUnits(prevQty);
-    const recvMilli = toMilliUnits(recvQty);
-    const nextMilli = prevMilli + recvMilli;
-    const finalQty = fromMilliUnits(nextMilli);
+    if (!product.unit.allowDecimal && (!Number.isInteger(recvQty) || !Number.isInteger(rejQty))) {
+      throw new HttpError(
+        400,
+        `Unit "${product.unit.name}" only accepts whole numbers.`,
+        'DECIMAL_NOT_ALLOWED_FOR_UNIT'
+      );
+    }
 
-    const prevAvgPaise = BigInt(toPaise(toNum(product.averagePurchaseCost)));
-    const recvCostPaise = BigInt(toPaise(toNum(item.unitCost)));
-    const newAvgPaise =
-      BigInt(nextMilli) > 0n
-        ? Number((prevAvgPaise * BigInt(prevMilli) + recvCostPaise * BigInt(recvMilli)) / BigInt(nextMilli))
-        : Number(recvCostPaise);
+    const effectiveUnitCost =
+      line.unitCost !== undefined
+        ? fromPaise(toPaise(line.unitCost))
+        : fromPaise(toPaise(toNum(purchaseItem.unitCost)));
 
-    const updatedProduct = await tx.inventoryProduct.update({
-      where: { id: product.id },
+    await tx.inventoryPurchaseItem.update({
+      where: { id: purchaseItem.id },
       data: {
-        currentQuantity: finalQty,
-        lastPurchasePrice: fromPaise(Number(recvCostPaise)),
-        averagePurchaseCost: fromPaise(newAvgPaise),
-        purchaseCost: fromPaise(Number(recvCostPaise)),
-        version: { increment: 1 },
-        lastStockUpdatedAt: new Date(),
-        lastEditedById: actor.id,
+        receivedQuantity: { increment: recvQty },
+        ...(rejQty > 0 ? { rejectedQuantity: { increment: rejQty } } : {}),
       },
     });
 
-    await tx.inventoryBatch.create({
-      data: {
-        productId: product.id,
-        supplierId: purchase.supplierId,
-        purchaseId: purchase.id,
-        batchNumber: item.batchNumber,
-        invoiceNumber: purchase.invoiceNumber,
-        purchaseDate: purchase.purchaseDate,
-        manufacturingDate: item.manufacturingDate,
-        expiryDate: item.expiryDate,
-        quantityReceived: recvQty,
-        quantityRemaining: recvQty,
-        unitCost: fromPaise(Number(recvCostPaise)),
-      },
-    });
+    // Only usable received quantity increments inventory stock; rejected/damaged items NEVER count as usable stock
+    if (recvMilli > 0) {
+      const prevQty = toNum(product.currentQuantity);
+      const prevMilli = toMilliUnits(prevQty);
+      const nextMilli = prevMilli + recvMilli;
+      const finalQty = fromMilliUnits(nextMilli);
 
-    await tx.inventoryStockMovement.create({
-      data: {
-        productId: product.id,
-        movementType: StockMovementType.PURCHASE_RECEIVED,
-        previousQuantity: prevQty,
-        quantityChange: recvQty,
-        finalQuantity: finalQty,
-        unitCostAtTime: fromPaise(Number(recvCostPaise)),
-        reason: `Purchase goods receipt (${purchase.purchaseNumber})`,
-        notes: purchase.invoiceNumber ? `Invoice #${purchase.invoiceNumber}` : null,
-        purchaseId: purchase.id,
-        employeeId: actor.id,
-        employeeEmail: actor.email,
-      },
-    });
+      const prevAvgPaise = BigInt(toPaise(toNum(product.averagePurchaseCost)));
+      const recvCostPaise = BigInt(toPaise(effectiveUnitCost));
+      const newAvgPaise =
+        BigInt(nextMilli) > 0n
+          ? Number((prevAvgPaise * BigInt(prevMilli) + recvCostPaise * BigInt(recvMilli)) / BigInt(nextMilli))
+          : Number(recvCostPaise);
 
-    await syncAlertsForProduct(tx, updatedProduct, product.unit.abbreviation, expiryWarningDays);
+      const updatedProduct = await tx.inventoryProduct.update({
+        where: { id: product.id },
+        data: {
+          currentQuantity: finalQty,
+          lastPurchasePrice: fromPaise(Number(recvCostPaise)),
+          averagePurchaseCost: fromPaise(newAvgPaise),
+          purchaseCost: fromPaise(Number(recvCostPaise)),
+          version: { increment: 1 },
+          lastStockUpdatedAt: new Date(),
+          lastEditedById: actor.id,
+        },
+      });
+
+      await tx.inventoryBatch.create({
+        data: {
+          productId: product.id,
+          supplierId: purchase.supplierId ?? null,
+          purchaseId: purchase.id,
+          batchNumber: line.batchNumber?.trim() || purchaseItem.batchNumber || null,
+          invoiceNumber: purchase.invoiceNumber ?? null,
+          purchaseDate: purchase.purchaseDate,
+          manufacturingDate: line.manufacturingDate
+            ? new Date(line.manufacturingDate)
+            : purchaseItem.manufacturingDate ?? null,
+          expiryDate: line.expiryDate ? new Date(line.expiryDate) : purchaseItem.expiryDate ?? null,
+          quantityReceived: recvQty,
+          quantityRemaining: recvQty,
+          unitCost: fromPaise(Number(recvCostPaise)),
+        },
+      });
+
+      await tx.inventoryStockMovement.create({
+        data: {
+          productId: product.id,
+          productNameSnapshot: product.name,
+          companyNameSnapshot: product.companyName,
+          productNumberSnapshot: product.productNumber ?? 0,
+          movementType: StockMovementType.PURCHASE_RECEIVED,
+          previousQuantity: prevQty,
+          quantityChange: recvQty,
+          finalQuantity: finalQty,
+          unitCostAtTime: fromPaise(Number(recvCostPaise)),
+          reason: `Stock received (${purchase.purchaseNumber})`,
+          notes:
+            rejQty > 0
+              ? `${rejQty} ${product.unit.abbreviation} damaged/rejected (${line.rejectionReason?.trim() || 'not usable'})`
+              : notes?.trim() || (purchase.invoiceNumber ? `Invoice #${purchase.invoiceNumber}` : null),
+          purchaseId: purchase.id,
+          employeeId: actor.id,
+          employeeEmail: actor.email,
+        },
+      });
+
+      await syncAlertsForProduct(tx, updatedProduct, product.unit.abbreviation, expiryWarningDays);
+    }
+
+    receiptItemCreates.push({
+      purchaseItemId: purchaseItem.id,
+      productId: product.id,
+      quantityReceived: recvQty,
+      quantityRejected: rejQty,
+      rejectionReason: line.rejectionReason?.trim() || null,
+      unitCost: effectiveUnitCost,
+    });
   }
+
+  if (receiptItemCreates.length === 0) {
+    throw new HttpError(
+      400,
+      'Please enter at least one received or damaged quantity greater than zero.',
+      'EMPTY_RECEIPT'
+    );
+  }
+
+  const receiptNumber = `RCV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  await tx.inventoryPurchaseReceipt.create({
+    data: {
+      purchaseId: purchase.id,
+      receiptNumber,
+      idempotencyKey: idempotencyKey || null,
+      notes: notes?.trim() || null,
+      receivedById: actor.id,
+      items: { create: receiptItemCreates },
+    },
+  });
+
+  // Compute updated completion state cleanly
+  const refreshedItems = await tx.inventoryPurchaseItem.findMany({
+    where: { purchaseId: purchase.id },
+  });
+  const allFulfilled = refreshedItems.every(
+    (it: any) => toMilliUnits(toNum(it.receivedQuantity ?? 0)) >= toMilliUnits(toNum(it.quantity))
+  );
+  const anyReceived = refreshedItems.some(
+    (it: any) => toMilliUnits(toNum(it.receivedQuantity ?? 0)) > 0
+  );
+
+  await tx.inventoryPurchase.update({
+    where: { id: purchase.id },
+    data: {
+      status: allFulfilled
+        ? PurchaseStatus.RECEIVED
+        : anyReceived
+          ? PurchaseStatus.PARTIALLY_RECEIVED
+          : purchase.status,
+      receivedById: actor.id,
+      receivedAt: new Date(),
+    },
+  });
 }
 
 export async function listInventoryPurchases(actor: AuthenticatedRequestUser): Promise<PurchaseDto[]> {
   const includeCosts = canViewCosts(actor);
   return runWithRbacContext(actor, async (tx) => {
     const rows = await tx.inventoryPurchase.findMany({
-      include: {
-        supplier: true,
-        createdBy: { select: { email: true } },
-        receivedBy: { select: { email: true } },
-        items: {
-          include: {
-            product: { include: { unit: true } },
-          },
-        },
-      },
+      include: PURCHASE_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 80,
     });
@@ -337,18 +684,20 @@ export async function listInventoryPurchases(actor: AuthenticatedRequestUser): P
 export async function createInventoryPurchase(params: {
   actor: AuthenticatedRequestUser;
   input: {
-    supplierId: string;
+    supplierId?: string | null;
+    purchaseTitle?: string;
     invoiceNumber?: string;
     purchaseDate: string;
-    status: 'DRAFT' | 'RECEIVED';
+    status: 'DRAFT' | 'CONFIRMED' | 'ORDERED' | 'RECEIVED';
     notes?: string;
     items: Array<{
       productId: string;
       quantity: number;
-      unitCost: number;
+      unitCost?: number;
       batchNumber?: string;
       manufacturingDate?: string;
       expiryDate?: string;
+      notes?: string;
     }>;
   };
   ipAddress?: string;
@@ -357,15 +706,31 @@ export async function createInventoryPurchase(params: {
   const includeCosts = canViewCosts(actor);
 
   return runWithRbacContext(actor, async (tx) => {
-    const supplier = await tx.inventorySupplier.findUnique({ where: { id: input.supplierId } });
-    if (!supplier) {
-      throw new HttpError(404, 'Selected supplier not found.', 'SUPPLIER_NOT_FOUND');
+    let supplierId: string | null = null;
+    if (input.supplierId) {
+      const supplier = await tx.inventorySupplier.findUnique({ where: { id: input.supplierId } });
+      if (!supplier) {
+        throw new HttpError(404, 'Selected supplier not found.', 'SUPPLIER_NOT_FOUND');
+      }
+      supplierId = supplier.id;
+    }
+
+    const needsCostLookup = input.items.some((it) => it.unitCost === undefined);
+    const productCostMap = new Map<string, number>();
+    if (needsCostLookup) {
+      const prods = await tx.inventoryProduct.findMany({
+        where: { id: { in: input.items.map((it) => it.productId) } },
+        select: { id: true, purchaseCost: true },
+      });
+      for (const p of prods) {
+        productCostMap.set(p.id, toNum(p.purchaseCost));
+      }
     }
 
     const lineTotals: number[] = [];
     const preparedItems = input.items.map((item) => {
       const qty = fromMilliUnits(toMilliUnits(item.quantity));
-      const unitCost = fromPaise(toPaise(item.unitCost));
+      const unitCost = fromPaise(toPaise(item.unitCost ?? productCostMap.get(item.productId) ?? 0));
       const lineTotal = computeValuationInr(unitCost, qty);
       lineTotals.push(lineTotal);
       return {
@@ -376,36 +741,66 @@ export async function createInventoryPurchase(params: {
         batchNumber: item.batchNumber?.trim() || null,
         manufacturingDate: item.manufacturingDate ? new Date(item.manufacturingDate) : null,
         expiryDate: item.expiryDate ? new Date(item.expiryDate) : null,
+        notes: item.notes?.trim() || null,
       };
     });
 
     const totalAmount = sumMoneyInr(lineTotals);
     const purchaseNumber = `PUR-${input.purchaseDate.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const now = new Date();
+
+    const targetStatus: PurchaseStatus =
+      input.status === 'RECEIVED'
+        ? PurchaseStatus.RECEIVED
+        : input.status === 'ORDERED'
+          ? PurchaseStatus.ORDERED
+          : input.status === 'CONFIRMED'
+            ? PurchaseStatus.CONFIRMED
+            : PurchaseStatus.DRAFT;
 
     const created = await tx.inventoryPurchase.create({
       data: {
         purchaseNumber,
-        supplierId: supplier.id,
+        purchaseTitle: input.purchaseTitle?.trim() || null,
+        supplierId,
         invoiceNumber: input.invoiceNumber?.trim() || null,
         purchaseDate: new Date(`${input.purchaseDate}T00:00:00.000Z`),
-        status: input.status === 'RECEIVED' ? PurchaseStatus.RECEIVED : PurchaseStatus.DRAFT,
+        status: targetStatus,
         totalAmount,
         notes: input.notes?.trim() || null,
         createdById: actor.id,
-        receivedById: input.status === 'RECEIVED' ? actor.id : null,
-        receivedAt: input.status === 'RECEIVED' ? new Date() : null,
+        confirmedById:
+          targetStatus === PurchaseStatus.CONFIRMED || targetStatus === PurchaseStatus.ORDERED || targetStatus === PurchaseStatus.RECEIVED
+            ? actor.id
+            : null,
+        confirmedAt:
+          targetStatus === PurchaseStatus.CONFIRMED || targetStatus === PurchaseStatus.ORDERED || targetStatus === PurchaseStatus.RECEIVED
+            ? now
+            : null,
+        orderedById: targetStatus === PurchaseStatus.ORDERED ? actor.id : null,
+        orderedAt: targetStatus === PurchaseStatus.ORDERED ? now : null,
+        receivedById: null,
+        receivedAt: null,
         items: { create: preparedItems },
       },
-      include: {
-        supplier: true,
-        createdBy: { select: { email: true } },
-        receivedBy: { select: { email: true } },
-        items: { include: { product: { include: { unit: true } } } },
-      },
+      include: PURCHASE_INCLUDE,
     });
 
+    let finalPurchase = created;
     if (input.status === 'RECEIVED') {
-      await applyReceivedPurchaseToStock(tx, created.id, actor);
+      await applyPurchaseReceiptLinesInTx(tx, {
+        purchase: created,
+        actor,
+        lines: created.items.map((it: any) => ({
+          purchaseItemId: it.id,
+          quantityReceived: toNum(it.quantity),
+          quantityRejected: 0,
+        })),
+      });
+      finalPurchase = await tx.inventoryPurchase.findUniqueOrThrow({
+        where: { id: created.id },
+        include: PURCHASE_INCLUDE,
+      });
     }
 
     await recordAuditLog({
@@ -414,14 +809,160 @@ export async function createInventoryPurchase(params: {
       action:
         input.status === 'RECEIVED'
           ? 'INVENTORY_PURCHASE_RECEIVED'
-          : 'INVENTORY_PURCHASE_DRAFT_CREATED',
+          : `INVENTORY_PURCHASE_${targetStatus}_CREATED`,
       entityType: 'InventoryPurchase',
-      entityId: created.id,
-      metadata: { purchaseNumber: created.purchaseNumber, itemCount: created.items.length },
+      entityId: finalPurchase.id,
+      metadata: {
+        purchaseNumber: finalPurchase.purchaseNumber,
+        status: finalPurchase.status,
+        itemCount: finalPurchase.items.length,
+      },
       ipAddress: params.ipAddress,
     });
 
-    return mapPurchaseDto(created, includeCosts);
+    return mapPurchaseDto(finalPurchase, includeCosts);
+  });
+}
+
+export async function updatePurchaseStatus(params: {
+  actor: AuthenticatedRequestUser;
+  purchaseId: string;
+  status: 'CONFIRMED' | 'ORDERED' | 'CANCELLED';
+  notes?: string;
+  ipAddress?: string;
+}): Promise<PurchaseDto> {
+  const { actor, purchaseId, status } = params;
+  const includeCosts = canViewCosts(actor);
+
+  return runWithRbacContext(actor, async (tx) => {
+    const existing = await tx.inventoryPurchase.findUnique({
+      where: { id: purchaseId },
+    });
+    if (!existing) {
+      throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
+    }
+
+    if (existing.status === PurchaseStatus.RECEIVED || existing.status === PurchaseStatus.CANCELLED) {
+      throw new HttpError(
+        409,
+        `Purchase is already ${existing.status.toLowerCase()} and cannot be changed.`,
+        'INVALID_PURCHASE_STATUS_TRANSITION'
+      );
+    }
+
+    if (status === 'CONFIRMED' && existing.status !== PurchaseStatus.DRAFT) {
+      throw new HttpError(409, 'Only draft purchase lists can be confirmed.', 'INVALID_PURCHASE_STATUS_TRANSITION');
+    }
+
+    if (status === 'ORDERED' && existing.status === PurchaseStatus.PARTIALLY_RECEIVED) {
+      throw new HttpError(409, 'This purchase has already started receiving stock.', 'INVALID_PURCHASE_STATUS_TRANSITION');
+    }
+
+    const now = new Date();
+    const updated = await tx.inventoryPurchase.update({
+      where: { id: purchaseId },
+      data: {
+        status: PurchaseStatus[status],
+        ...(status === 'CONFIRMED' ? { confirmedById: actor.id, confirmedAt: now } : {}),
+        ...(status === 'ORDERED' ? { orderedById: actor.id, orderedAt: now } : {}),
+        ...(status === 'CANCELLED' ? { cancelledById: actor.id, cancelledAt: now } : {}),
+        ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+      },
+      include: PURCHASE_INCLUDE,
+    });
+
+    // Notice: Changing status to CONFIRMED / ORDERED / CANCELLED intentionally NEVER changes usable stock
+    await recordAuditLog({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      action: `INVENTORY_PURCHASE_${status}`,
+      entityType: 'InventoryPurchase',
+      entityId: updated.id,
+      metadata: { purchaseNumber: updated.purchaseNumber, status: updated.status },
+      ipAddress: params.ipAddress,
+    });
+
+    return mapPurchaseDto(updated, includeCosts);
+  });
+}
+
+export async function receivePurchaseStock(params: {
+  actor: AuthenticatedRequestUser;
+  purchaseId: string;
+  input: {
+    idempotencyKey?: string;
+    notes?: string;
+    items: Array<{
+      purchaseItemId: string;
+      quantityReceived: number;
+      quantityRejected?: number;
+      rejectionReason?: string;
+      unitCost?: number;
+      batchNumber?: string;
+      manufacturingDate?: string;
+      expiryDate?: string;
+    }>;
+  };
+  ipAddress?: string;
+}): Promise<PurchaseDto> {
+  const { actor, purchaseId, input } = params;
+  const includeCosts = canViewCosts(actor);
+
+  return runWithRbacContext(actor, async (tx) => {
+    const existing = await tx.inventoryPurchase.findUnique({
+      where: { id: purchaseId },
+      include: PURCHASE_INCLUDE,
+    });
+    if (!existing) {
+      throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
+    }
+    if (existing.status === PurchaseStatus.CANCELLED) {
+      throw new HttpError(409, 'Cancelled purchase orders cannot receive stock.', 'PURCHASE_CANCELLED');
+    }
+    if (existing.status === PurchaseStatus.RECEIVED) {
+      // If matching idempotency key already landed, return cleanly without double counting
+      if (input.idempotencyKey) {
+        const dup = await tx.inventoryPurchaseReceipt.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+        });
+        if (dup) {
+          return mapPurchaseDto(existing, includeCosts);
+        }
+      }
+      throw new HttpError(409, 'All items in this purchase have already been received.', 'PURCHASE_ALREADY_PROCESSED');
+    }
+
+    await applyPurchaseReceiptLinesInTx(tx, {
+      purchase: existing,
+      actor,
+      idempotencyKey: input.idempotencyKey,
+      notes: input.notes,
+      lines: input.items,
+    });
+
+    const refreshed = await tx.inventoryPurchase.findUniqueOrThrow({
+      where: { id: purchaseId },
+      include: PURCHASE_INCLUDE,
+    });
+
+    await recordAuditLog({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      action:
+        refreshed.status === PurchaseStatus.RECEIVED
+          ? 'INVENTORY_PURCHASE_RECEIVED'
+          : 'INVENTORY_PURCHASE_PARTIAL_RECEIVED',
+      entityType: 'InventoryPurchase',
+      entityId: refreshed.id,
+      metadata: {
+        purchaseNumber: refreshed.purchaseNumber,
+        status: refreshed.status,
+        linesCount: input.items.length,
+      },
+      ipAddress: params.ipAddress,
+    });
+
+    return mapPurchaseDto(refreshed, includeCosts);
   });
 }
 
@@ -430,15 +971,16 @@ export async function confirmPurchaseReceipt(params: {
   purchaseId: string;
   ipAddress?: string;
 }): Promise<PurchaseDto> {
-  const { actor, purchaseId } = params;
-  const includeCosts = canViewCosts(actor);
-
-  return runWithRbacContext(actor, async (tx) => {
-    const existing = await tx.inventoryPurchase.findUnique({ where: { id: purchaseId } });
+  const includeCosts = canViewCosts(params.actor);
+  return runWithRbacContext(params.actor, async (tx) => {
+    const existing = await tx.inventoryPurchase.findUnique({
+      where: { id: params.purchaseId },
+      include: PURCHASE_INCLUDE,
+    });
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
     }
-    if (existing.status !== PurchaseStatus.DRAFT) {
+    if (existing.status === PurchaseStatus.RECEIVED || existing.status === PurchaseStatus.CANCELLED) {
       throw new HttpError(
         409,
         `Purchase is already marked ${existing.status.toLowerCase()}.`,
@@ -446,30 +988,35 @@ export async function confirmPurchaseReceipt(params: {
       );
     }
 
-    await tx.inventoryPurchase.update({
-      where: { id: purchaseId },
-      data: {
-        status: PurchaseStatus.RECEIVED,
-        receivedById: actor.id,
-        receivedAt: new Date(),
-      },
+    const lines = existing.items
+      .map((it: any) => ({
+        purchaseItemId: it.id,
+        quantityReceived: Math.max(
+          0,
+          fromMilliUnits(toMilliUnits(toNum(it.quantity)) - toMilliUnits(toNum(it.receivedQuantity ?? 0)))
+        ),
+        quantityRejected: 0,
+      }))
+      .filter((l) => l.quantityReceived > 0);
+
+    if (lines.length === 0) {
+      throw new HttpError(409, 'All items in this purchase are already received.', 'PURCHASE_ALREADY_PROCESSED');
+    }
+
+    await applyPurchaseReceiptLinesInTx(tx, {
+      purchase: existing,
+      actor: params.actor,
+      lines,
     });
 
-    await applyReceivedPurchaseToStock(tx, purchaseId, actor);
-
     const refreshed = await tx.inventoryPurchase.findUniqueOrThrow({
-      where: { id: purchaseId },
-      include: {
-        supplier: true,
-        createdBy: { select: { email: true } },
-        receivedBy: { select: { email: true } },
-        items: { include: { product: { include: { unit: true } } } },
-      },
+      where: { id: params.purchaseId },
+      include: PURCHASE_INCLUDE,
     });
 
     await recordAuditLog({
-      actorUserId: actor.id,
-      actorEmail: actor.email,
+      actorUserId: params.actor.id,
+      actorEmail: params.actor.email,
       action: 'INVENTORY_PURCHASE_RECEIVED',
       entityType: 'InventoryPurchase',
       entityId: refreshed.id,
@@ -758,7 +1305,7 @@ export async function generateInventoryReportData(params: {
         rows: purchases.map((p) => ({
           purchaseNumber: p.purchaseNumber,
           purchaseDate: p.purchaseDate.toISOString().slice(0, 10),
-          supplier: `${p.supplier.name} (${p.supplier.company})`,
+          supplier: p.supplier ? `${p.supplier.name} (${p.supplier.company})` : 'Direct / Mixed Vendors',
           invoiceNumber: p.invoiceNumber ?? '—',
           status: p.status,
           itemsCount: p.items.length,

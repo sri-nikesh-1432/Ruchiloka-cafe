@@ -16,6 +16,7 @@ import {
 
 export const PRODUCT_INCLUDE = {
   category: true,
+  subcategoryRef: true,
   unit: true,
   primarySupplier: true,
   batches: {
@@ -52,15 +53,18 @@ export function mapInventoryProductDto(
 
   return {
     id: row.id,
+    productNumber: (row as { productNumber?: number }).productNumber ?? 0,
     name: row.name,
     sku: row.sku,
     barcode: row.barcode,
     description: row.description,
-    imageUrl: row.imageUrl,
     categoryId: row.categoryId,
     categoryName: row.category.name,
     categorySlug: row.category.slug,
-    subcategory: row.subcategory,
+    categoryGroupKind: (((row.category as { groupKind?: string | null }).groupKind as 'FOOD_BEVERAGES' | 'NON_FOOD' | 'CUSTOM') ?? 'CUSTOM'),
+    subcategoryId: (row as { subcategoryId?: string | null }).subcategoryId ?? null,
+    subcategory: (row as { subcategoryRef?: { name: string } | null }).subcategoryRef?.name ?? row.subcategory ?? null,
+    restockTarget: row.restockTarget !== undefined && row.restockTarget !== null ? Number(row.restockTarget) : null,
     productType: row.productType,
     isActive: row.isActive,
 
@@ -118,7 +122,19 @@ export function mapStockMovementDto(
     employeeId: string;
     employeeEmail: string;
     createdAt: Date;
-    product: { name: string; sku: string; unit: { abbreviation: string } };
+    product: {
+      name: string;
+      sku: string;
+      productNumber?: number | null;
+      companyName?: string | null;
+      subcategory?: string | null;
+      category?: { name: string; groupKind?: string | null } | null;
+      subcategoryRef?: { name: string } | null;
+      unit: { abbreviation: string };
+    };
+    productNameSnapshot?: string | null;
+    companyNameSnapshot?: string | null;
+    productNumberSnapshot?: number | null;
     employee?: { name: string } | null;
   },
   includeCosts: boolean
@@ -126,8 +142,13 @@ export function mapStockMovementDto(
   return {
     id: row.id,
     productId: row.productId,
-    productName: row.product.name,
+    productNumber: row.productNumberSnapshot ?? row.product.productNumber ?? 0,
+    productName: row.productNameSnapshot ?? row.product.name,
+    companyName: row.companyNameSnapshot ?? row.product.companyName ?? '',
     productSku: row.product.sku,
+    categoryName: row.product.category?.name ?? 'Uncategorized',
+    categoryGroupKind: ((row.product.category?.groupKind as 'FOOD_BEVERAGES' | 'NON_FOOD' | 'CUSTOM') ?? 'CUSTOM'),
+    subcategoryName: row.product.subcategoryRef?.name ?? row.product.subcategory ?? null,
     unitAbbreviation: row.product.unit.abbreviation,
     movementType: row.movementType,
     previousQuantity: fromMilliUnits(toMilliUnits(toNum(row.previousQuantity))),

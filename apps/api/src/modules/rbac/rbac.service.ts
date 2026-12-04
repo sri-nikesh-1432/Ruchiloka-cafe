@@ -8,11 +8,13 @@ import {
   UserRole,
 } from '@prisma/client';
 import {
+  ADJUSTMENT_REASON_OPTIONS,
   computeEffectivePermissions,
   DEFAULT_INVENTORY_CATEGORIES,
   DEFAULT_INVENTORY_UNITS,
   DEFAULT_ROLES_SEED,
   PERMISSION_DEFINITIONS,
+  PRIMARY_CATEGORY_TREE,
   type PermissionKey,
   type RoleDto,
   type StaffInvitationDto,
@@ -103,17 +105,139 @@ export async function ensureRbacCatalogSeeded(tx: Prisma.TransactionClient): Pro
     });
   }
 
-  for (const cat of DEFAULT_INVENTORY_CATEGORIES) {
-    await tx.inventoryCategory.upsert({
-      where: { slug: cat.slug },
-      update: {},
+  for (const primaryCat of PRIMARY_CATEGORY_TREE) {
+    const parent = await tx.inventoryCategory.upsert({
+      where: { slug: primaryCat.slug },
+      update: {
+        name: primaryCat.name,
+        groupKind: primaryCat.groupKind,
+        isSystem: true,
+        isActive: true,
+      },
       create: {
-        slug: cat.slug,
-        name: cat.name,
-        description: cat.description,
-        displayOrder: cat.displayOrder,
+        slug: primaryCat.slug,
+        name: primaryCat.name,
+        description: primaryCat.description,
+        groupKind: primaryCat.groupKind,
+        isSystem: true,
+        isActive: true,
+        displayOrder: primaryCat.displayOrder,
       },
     });
+
+    for (const sub of primaryCat.subcategories) {
+      const subRow = await tx.inventoryCategory.upsert({
+        where: { slug: sub.slug },
+        update: {
+          parentId: parent.id,
+          groupKind: primaryCat.groupKind,
+          isSystem: true,
+        },
+        create: {
+          slug: sub.slug,
+          name: sub.name,
+          description: sub.description,
+          parentId: parent.id,
+          groupKind: primaryCat.groupKind,
+          isSystem: true,
+          isActive: true,
+          displayOrder: sub.displayOrder,
+        },
+      });
+
+      // Ensure products referencing this subcategory as primary category are linked properly under parent
+      if (typeof (tx as { inventoryProduct?: { updateMany?: unknown } }).inventoryProduct?.updateMany === 'function') {
+        await tx.inventoryProduct.updateMany({
+          where: { categoryId: subRow.id },
+          data: {
+            categoryId: parent.id,
+            subcategoryId: subRow.id,
+            subcategory: subRow.name,
+          },
+        });
+      }
+    }
+  }
+
+  // Remap any legacy flat v1 categories (e.g. Desserts & Delights, Dairy & Milk Products) cleanly onto v2 hierarchy
+  if (
+    typeof (tx as { inventoryProduct?: { updateMany?: unknown } }).inventoryProduct?.updateMany === 'function' &&
+    typeof tx.inventoryCategory.findMany === 'function'
+  ) {
+    const legacySlugToTarget: Record<string, { parentSlug: string; subSlug: string }> = {
+      'desserts-delights': { parentSlug: 'food-beverages', subSlug: 'desserts' },
+      'coffee-tea-beverages': { parentSlug: 'food-beverages', subSlug: 'beverages' },
+      'dairy-milk-products': { parentSlug: 'food-beverages', subSlug: 'dairy' },
+      'dairy-perishables': { parentSlug: 'food-beverages', subSlug: 'dairy' },
+      'bakery-breads': { parentSlug: 'food-beverages', subSlug: 'bakery' },
+      'bakery-pastries': { parentSlug: 'food-beverages', subSlug: 'bakery' },
+      'bakery-confectionery': { parentSlug: 'food-beverages', subSlug: 'bakery' },
+      'snacks-savories': { parentSlug: 'food-beverages', subSlug: 'snacks' },
+      'kitchen-ingredients': { parentSlug: 'food-beverages', subSlug: 'ingredients' },
+      'dry-pantry': { parentSlug: 'food-beverages', subSlug: 'ingredients' },
+      'raw-materials': { parentSlug: 'food-beverages', subSlug: 'raw-materials' },
+      'packaged-food': { parentSlug: 'food-beverages', subSlug: 'packaged-food' },
+      'packaged-beverages': { parentSlug: 'food-beverages', subSlug: 'beverages' },
+      'beverages': { parentSlug: 'food-beverages', subSlug: 'beverages' },
+      'cleaning-supplies': { parentSlug: 'non-food', subSlug: 'cleaning-supplies' },
+      'packaging-disposables': { parentSlug: 'non-food', subSlug: 'packaging-disposables' },
+    };
+
+    const allCats = (await tx.inventoryCategory.findMany()) ?? [];
+    const bySlug = new Map(allCats.map((c) => [c.slug, c]));
+
+    for (const [legacySlug, target] of Object.entries(legacySlugToTarget)) {
+      const legacyRow = bySlug.get(legacySlug);
+      const parentRow = bySlug.get(target.parentSlug);
+      const subRow = bySlug.get(target.subSlug);
+      if (legacyRow && parentRow && subRow && legacyRow.id !== subRow.id && legacyRow.id !== parentRow.id) {
+        await tx.inventoryProduct.updateMany({
+          where: { categoryId: legacyRow.id },
+          data: {
+            categoryId: parentRow.id,
+            subcategoryId: subRow.id,
+            subcategory: subRow.name,
+          },
+        });
+        if (typeof tx.inventoryCategory.update === 'function') {
+          await tx.inventoryCategory.update({
+            where: { id: legacyRow.id },
+            data: { isActive: false },
+          });
+        }
+      }
+    }
+  }
+
+  // Seed the 10 mandatory system stock adjustment reasons cleanly (guarded for partial test mocks)
+  const reasonApi = (tx as unknown as { inventoryAdjustmentReason?: typeof tx.inventoryAdjustmentReason })
+    .inventoryAdjustmentReason;
+  if (reasonApi && typeof reasonApi.upsert === 'function') {
+    for (let idx = 0; idx < ADJUSTMENT_REASON_OPTIONS.length; idx++) {
+      const opt = ADJUSTMENT_REASON_OPTIONS[idx];
+      await reasonApi.upsert({
+        where: { code: opt.code },
+        update: {
+          label: opt.label,
+          description: opt.description,
+          defaultDirection: opt.defaultDirection,
+          requiresExplanation: opt.requiresExplanation,
+          isSystem: true,
+          isActive: true,
+          displayOrder: idx + 1,
+        },
+        create: {
+          code: opt.code,
+          label: opt.label,
+          description: opt.description,
+          defaultDirection: opt.defaultDirection,
+          requiresExplanation: opt.requiresExplanation,
+          isSystem: true,
+          isActive: true,
+          displayOrder: idx + 1,
+        },
+      });
+    }
   }
 
   await tx.inventorySetting.upsert({
@@ -1196,4 +1320,23 @@ export async function updateStaffMemberRecord(params: {
 
     return mapStaffMemberDto(updated);
   });
+}
+
+let catalogV2Synced = false;
+export async function syncCatalogV2IfNeeded() {
+  if (catalogV2Synced || getConfig().nodeEnv === 'test') return;
+  try {
+    await runWithSystemRls(async (tx) => {
+      const [foodCat, adminRole] = await Promise.all([
+        tx.inventoryCategory.findUnique({ where: { slug: 'food-beverages' } }),
+        tx.role.findUnique({ where: { slug: 'admin' } }),
+      ]);
+      if (!foodCat || !adminRole) {
+        await ensureRbacCatalogSeeded(tx);
+      }
+    });
+    catalogV2Synced = true;
+  } catch {
+    // Non-fatal fallback
+  }
 }

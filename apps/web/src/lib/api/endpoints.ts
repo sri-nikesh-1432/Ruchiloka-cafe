@@ -1,9 +1,11 @@
 import type {
+  AdjustmentReasonDto,
   AdminSettingsDto,
   AuthUser,
   BulkUploadMode,
   BulkUploadRecordDto,
   CartDto,
+  CategoryGroupKind,
   GalleryPhotoDto,
   InventoryBatchDto,
   InventoryCategoryDto,
@@ -21,6 +23,7 @@ import type {
   PublicReviewsPayloadDto,
   PublicSiteSettingsDto,
   PurchaseDto,
+  PurchaseListSuggestionDto,
   ReservationDto,
   ReservationSlotAvailabilityDto,
   ReservationStatus,
@@ -506,12 +509,38 @@ export const api = {
 
   inventory: {
     overview: () => apiFetch<InventoryOverviewDto>('/admin/inventory/overview'),
-    meta: () =>
+    meta: (includeArchived = false) =>
       apiFetch<{ categories: InventoryCategoryDto[]; units: InventoryUnitDto[] }>(
-        '/admin/inventory/meta'
+        '/admin/inventory/meta',
+        { query: includeArchived ? { includeArchived: 'true' } : undefined }
       ),
-    createCategory: (data: { name: string; description?: string }) =>
+    createCategory: (data: {
+      name: string;
+      description?: string;
+      parentId?: string | null;
+      groupKind?: CategoryGroupKind;
+    }) =>
       apiFetch<InventoryCategoryDto>('/admin/inventory/categories', { method: 'POST', body: data }),
+    updateCategory: (
+      id: string,
+      data: {
+        name?: string;
+        description?: string | null;
+        isActive?: boolean;
+        moveProductsToCategoryId?: string;
+      }
+    ) =>
+      apiFetch<{ category: InventoryCategoryDto; movedProductsCount: number }>(
+        `/admin/inventory/categories/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: data }
+      ),
+    listReasons: () => apiFetch<AdjustmentReasonDto[]>('/admin/inventory/reasons'),
+    createReason: (data: {
+      label: string;
+      description?: string;
+      defaultDirection?: 'INCREASE' | 'DECREASE' | 'ANY';
+      requiresExplanation?: boolean;
+    }) => apiFetch<AdjustmentReasonDto>('/admin/inventory/reasons', { method: 'POST', body: data }),
     createUnit: (data: {
       code: string;
       name: string;
@@ -524,6 +553,8 @@ export const api = {
       pageSize?: number;
       search?: string;
       categoryId?: string;
+      subcategoryId?: string;
+      groupKind?: string;
       supplierId?: string;
       health?: string;
       active?: 'all' | 'active' | 'archived';
@@ -560,15 +591,6 @@ export const api = {
         body: { isActive },
       }),
 
-    uploadProductImage: (file: File) => {
-      const formData = new FormData();
-      formData.append('image', file);
-      return apiFetch<{ imageUrl: string }>('/admin/inventory/products/upload-image', {
-        method: 'POST',
-        body: formData,
-      });
-    },
-
     adjustStock: (
       id: string,
       data: {
@@ -577,6 +599,7 @@ export const api = {
         expectedVersion: number;
         reasonCode: string;
         notes?: string;
+        isReusableReturn?: boolean;
       }
     ) =>
       apiFetch<{ product: InventoryProductDto; movement: StockMovementDto }>(
@@ -608,7 +631,12 @@ export const api = {
       uploadId: string;
       createMissingProducts?: boolean;
       defaultCategoryId?: string;
+      defaultSubcategoryId?: string;
       defaultUnitId?: string;
+      resolutions?: Record<
+        string,
+        { action: 'USE_EXISTING' | 'CREATE_NEW' | 'SKIP'; productId?: string }
+      >;
     }) =>
       apiFetch<BulkUploadRecordDto>('/admin/inventory/uploads/confirm', {
         method: 'POST',
@@ -634,6 +662,9 @@ export const api = {
       page?: number;
       pageSize?: number;
       productId?: string;
+      categoryId?: string;
+      groupKind?: string;
+      reason?: string;
       movementType?: string;
       search?: string;
       fromDate?: string;
@@ -656,9 +687,40 @@ export const api = {
         body: data,
       }),
 
+    getPurchaseSuggestions: () =>
+      apiFetch<PurchaseListSuggestionDto[]>('/admin/inventory/purchase-list/suggestions'),
+    getPurchaseListExportUrl: (format: 'xlsx' | 'csv') =>
+      `${buildApiV1Url('/admin/inventory/purchase-list/export')}?format=${format}`,
+
     listPurchases: () => apiFetch<PurchaseDto[]>('/admin/inventory/purchases'),
     createPurchase: (data: Record<string, unknown>) =>
       apiFetch<PurchaseDto>('/admin/inventory/purchases', { method: 'POST', body: data }),
+    updatePurchaseStatus: (id: string, data: { status: 'CONFIRMED' | 'ORDERED' | 'CANCELLED'; notes?: string }) =>
+      apiFetch<PurchaseDto>(`/admin/inventory/purchases/${encodeURIComponent(id)}/status`, {
+        method: 'PATCH',
+        body: data,
+      }),
+    receivePurchaseStock: (
+      id: string,
+      data: {
+        idempotencyKey?: string;
+        notes?: string;
+        items: Array<{
+          purchaseItemId: string;
+          quantityReceived: number;
+          quantityRejected?: number;
+          rejectionReason?: string;
+          unitCost?: number;
+          batchNumber?: string;
+          manufacturingDate?: string;
+          expiryDate?: string;
+        }>;
+      }
+    ) =>
+      apiFetch<PurchaseDto>(`/admin/inventory/purchases/${encodeURIComponent(id)}/receive-stock`, {
+        method: 'POST',
+        body: data,
+      }),
     confirmPurchaseReceipt: (id: string) =>
       apiFetch<PurchaseDto>(`/admin/inventory/purchases/${encodeURIComponent(id)}/receive`, {
         method: 'POST',
