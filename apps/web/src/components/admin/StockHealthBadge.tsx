@@ -13,8 +13,8 @@ const HEALTH_STYLES: Record<
   }
 > = {
   HEALTHY: {
-    label: 'Healthy Stock',
-    shortLabel: 'Healthy',
+    label: 'Well stocked',
+    shortLabel: 'Good',
     badgeClass: 'bg-[#E8F2EA] text-[#2B5838] border-[#B6D0BD]',
     dotClass: 'bg-[#3F6A4A]',
     rowClass: 'bg-[#F5FAF6]/75 hover:bg-[#EDF5EE]',
@@ -22,7 +22,7 @@ const HEALTH_STYLES: Record<
     mobileCardClass: 'border-[#B6D0BD]/80 bg-[#F5FAF6]/85',
   },
   LOW: {
-    label: 'Low Stock',
+    label: 'Getting low',
     shortLabel: 'Low',
     badgeClass: 'bg-[#FDF1DE] text-[#8E5316] border-[#E4C28E]',
     dotClass: 'bg-[#C9822B]',
@@ -31,8 +31,8 @@ const HEALTH_STYLES: Record<
     mobileCardClass: 'border-[#E4C28E] bg-[#FFF9ED]/95',
   },
   CRITICAL: {
-    label: 'Critical Stock',
-    shortLabel: 'Critical',
+    label: 'Almost finished',
+    shortLabel: 'Almost out',
     badgeClass: 'bg-[#FDE2DF] text-[#A82419] border-[#EEACA5]',
     dotClass: 'bg-[#C93B2B]',
     rowClass: 'bg-[#FFF0EE] hover:bg-[#FFE5E2] border-l-4 border-l-[#C93B2B]',
@@ -40,7 +40,7 @@ const HEALTH_STYLES: Record<
     mobileCardClass: 'border-[#EEACA5] border-l-4 border-l-[#C93B2B] bg-[#FFF0EE]',
   },
   OUT_OF_STOCK: {
-    label: 'Out of Stock',
+    label: 'Finished',
     shortLabel: 'Out',
     badgeClass: 'bg-[#FAD7D3] text-[#84180E] border-[#DF9890]',
     dotClass: 'bg-[#992116]',
@@ -64,7 +64,7 @@ export function StockHealthBadge({
   const cfg = getStockHealthStyle(health);
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${cfg.badgeClass}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-sans text-xs font-medium tracking-normal whitespace-nowrap ${cfg.badgeClass}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${cfg.dotClass}`} aria-hidden="true" />
       {compact ? cfg.shortLabel : cfg.label}

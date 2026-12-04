@@ -154,10 +154,10 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
           orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
         }),
         tx.inventoryStockMovement.findMany({
-          where: { createdAt: { gte: thirtyDaysAgo }, quantityChange: { lt: 0 } },
+          where: { createdAt: { gte: thirtyDaysAgo } },
           include: { product: { include: { unit: true } } },
           orderBy: { createdAt: 'desc' },
-          take: 500,
+          take: 1500,
         }),
         hasPurchaseModel
           ? tx.inventoryPurchase.findMany({
@@ -173,6 +173,8 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
                 orderedBy: { select: { email: true } },
                 receivedBy: { select: { email: true } },
                 cancelledBy: { select: { email: true } },
+                splitFromPurchase: { select: { id: true, purchaseNumber: true } },
+                splitChildOrders: { select: { id: true, purchaseNumber: true, status: true } },
                 items: {
                   include: {
                     product: { include: { unit: true, category: true, subcategoryRef: true } },
@@ -280,14 +282,81 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
     const healthOrder: Record<string, number> = { OUT_OF_STOCK: 0, CRITICAL: 1, LOW: 2, HEALTHY: 3 };
     needingReplenishment.sort((a, b) => (healthOrder[a.stockHealth] ?? 4) - (healthOrder[b.stockHealth] ?? 4));
 
-    // Fast-moving & slow-moving 30-day usage insights
+    // Fast-moving, wastage & 14-day flow analytics
     const deductionAgg = new Map<string, UsageInsightItemDto>();
+    const wastageTotals = new Map<
+      'DAMAGED' | 'EXPIRED' | 'WASTAGE' | 'INTERNAL_USE',
+      { qtyMilli: number; events: number }
+    >([
+      ['DAMAGED', { qtyMilli: 0, events: 0 }],
+      ['EXPIRED', { qtyMilli: 0, events: 0 }],
+      ['WASTAGE', { qtyMilli: 0, events: 0 }],
+      ['INTERNAL_USE', { qtyMilli: 0, events: 0 }],
+    ]);
+
+    const todayIst = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const dailyFlowMap = new Map<
+      string,
+      { label: string; inMilli: number; outMilli: number; wasteMilli: number; events: number }
+    >();
+    for (let offset = 13; offset >= 0; offset--) {
+      const d = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
+      const key = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const label =
+        offset === 0
+          ? 'Today'
+          : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+      dailyFlowMap.set(key, { label, inMilli: 0, outMilli: 0, wasteMilli: 0, events: 0 });
+    }
+
     for (const m of thirtyDayMovements) {
-      const dec = Math.abs(toNum(m.quantityChange));
-      if (dec <= 0 || !m.product) continue;
+      const chg = toNum(m.quantityChange);
+      const chgMilli = toMilliUnits(chg);
+      const dateKey = m.createdAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const flowDay = dailyFlowMap.get(dateKey);
+
+      if (chgMilli > 0) {
+        if (flowDay) {
+          flowDay.inMilli += chgMilli;
+          flowDay.events += 1;
+        }
+        continue;
+      }
+
+      const absDecMilli = Math.abs(chgMilli);
+      const dec = fromMilliUnits(absDecMilli);
+      if (absDecMilli <= 0 || !m.product) continue;
+
+      if (flowDay) {
+        flowDay.outMilli += absDecMilli;
+        flowDay.events += 1;
+      }
+
+      const mType = m.movementType;
+      if (mType === StockMovementType.DAMAGE) {
+        const b = wastageTotals.get('DAMAGED')!;
+        b.qtyMilli += absDecMilli;
+        b.events += 1;
+        if (flowDay) flowDay.wasteMilli += absDecMilli;
+      } else if (mType === StockMovementType.EXPIRY) {
+        const b = wastageTotals.get('EXPIRED')!;
+        b.qtyMilli += absDecMilli;
+        b.events += 1;
+        if (flowDay) flowDay.wasteMilli += absDecMilli;
+      } else if (mType === StockMovementType.WASTAGE) {
+        const b = wastageTotals.get('WASTAGE')!;
+        b.qtyMilli += absDecMilli;
+        b.events += 1;
+        if (flowDay) flowDay.wasteMilli += absDecMilli;
+      } else {
+        const b = wastageTotals.get('INTERNAL_USE')!;
+        b.qtyMilli += absDecMilli;
+        b.events += 1;
+      }
+
       const existing = deductionAgg.get(m.productId);
       if (existing) {
-        existing.totalDecreased = fromMilliUnits(toMilliUnits(existing.totalDecreased) + toMilliUnits(dec));
+        existing.totalDecreased = fromMilliUnits(toMilliUnits(existing.totalDecreased) + absDecMilli);
         existing.decreaseEventsCount += 1;
         if (existing.lastMovementAt && m.createdAt.toISOString() > existing.lastMovementAt) {
           existing.lastMovementAt = m.createdAt.toISOString();
@@ -299,12 +368,100 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
           productName: m.product.name,
           companyName: m.product.companyName,
           unitAbbreviation: m.product.unit.abbreviation,
-          totalDecreased: fromMilliUnits(toMilliUnits(dec)),
+          totalDecreased: dec,
           decreaseEventsCount: 1,
           lastMovementAt: m.createdAt.toISOString(),
         });
       }
     }
+
+    const dailyTrend = Array.from(dailyFlowMap.entries()).map(([date, info]) => ({
+      date,
+      label: date === todayIst ? 'Today' : info.label,
+      stockIn: fromMilliUnits(info.inMilli),
+      stockOut: fromMilliUnits(info.outMilli),
+      wastageOut: fromMilliUnits(info.wasteMilli),
+      eventsCount: info.events,
+    }));
+
+    const subcategoryMap = new Map<
+      string,
+      {
+        categoryId: string;
+        name: string;
+        parentName: string | null;
+        groupKind: CategoryGroupKind;
+        productCount: number;
+        urgentCount: number;
+        valuationPaise: number;
+      }
+    >();
+    const productRunwayDays: Record<string, number | null> = {};
+
+    for (const p of activeProducts) {
+      const qty = toNum(p.currentQuantity);
+      const min = toNum(p.minimumStock);
+      const crit = resolveCriticalThreshold(min, toNum(p.criticalStock));
+      const health = computeStockHealth(qty, min, crit);
+
+      const used30d = deductionAgg.get(p.id)?.totalDecreased ?? 0;
+      if (qty <= 0) {
+        productRunwayDays[p.id] = 0;
+      } else if (used30d > 0) {
+        const dailyRate = used30d / 30;
+        productRunwayDays[p.id] = Math.max(0.5, Math.round((qty / dailyRate) * 10) / 10);
+      } else {
+        productRunwayDays[p.id] = null;
+      }
+
+      const subKey = p.subcategoryRef?.id ?? p.categoryId;
+      const subName = p.subcategoryRef?.name ?? p.subcategory ?? p.category.name;
+      const parentObj = (p.category as { parent?: { id: string; name: string; groupKind?: string } | null }).parent ?? p.category;
+      const entry = subcategoryMap.get(subKey) ?? {
+        categoryId: subKey,
+        name: subName,
+        parentName: p.subcategoryRef ? parentObj.name : null,
+        groupKind: ((parentObj as { groupKind?: string | null }).groupKind as CategoryGroupKind) || 'CUSTOM',
+        productCount: 0,
+        urgentCount: 0,
+        valuationPaise: 0,
+      };
+      entry.productCount += 1;
+      if (health !== 'HEALTHY') entry.urgentCount += 1;
+      if (includeCosts) {
+        entry.valuationPaise += toPaise(computeValuationInr(toNum(p.averagePurchaseCost), qty));
+      }
+      subcategoryMap.set(subKey, entry);
+    }
+
+    const subcategoryBreakdown = Array.from(subcategoryMap.values())
+      .map((s) => ({
+        categoryId: s.categoryId,
+        name: s.name,
+        parentName: s.parentName,
+        groupKind: s.groupKind,
+        productCount: s.productCount,
+        urgentCount: s.urgentCount,
+        valuationInr: includeCosts ? fromPaise(s.valuationPaise) : null,
+      }))
+      .sort((a, b) => b.productCount - a.productCount)
+      .slice(0, 8);
+
+    const wastageLabels: Record<'DAMAGED' | 'EXPIRED' | 'WASTAGE' | 'INTERNAL_USE', string> = {
+      DAMAGED: 'Damaged items',
+      EXPIRED: 'Expired stock',
+      WASTAGE: 'Spillage & spoilage',
+      INTERNAL_USE: 'Kitchen & daily use',
+    };
+    const wastageBreakdown = (['INTERNAL_USE', 'WASTAGE', 'DAMAGED', 'EXPIRED'] as const).map((cat) => {
+      const d = wastageTotals.get(cat)!;
+      return {
+        category: cat,
+        label: wastageLabels[cat],
+        totalQty: fromMilliUnits(d.qtyMilli),
+        eventsCount: d.events,
+      };
+    });
 
     const fastMovingProducts = Array.from(deductionAgg.values())
       .sort((a, b) => b.totalDecreased - a.totalDecreased)
@@ -336,11 +493,19 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
       receivedAt: p.receivedAt?.toISOString() ?? null,
       cancelledByEmail: p.cancelledBy?.email ?? null,
       cancelledAt: p.cancelledAt?.toISOString() ?? null,
+      splitFromPurchaseId: p.splitFromPurchaseId ?? null,
+      splitFromPurchaseNumber: p.splitFromPurchase?.purchaseNumber ?? null,
+      splitChildPurchases: (p.splitChildOrders ?? []).map((sc: any) => ({
+        id: sc.id,
+        purchaseNumber: sc.purchaseNumber,
+        status: sc.status,
+      })),
       createdAt: p.createdAt.toISOString(),
       items: (p.items ?? []).map((it: any) => {
         const ordered = toNum(it.quantity);
         const received = toNum(it.receivedQuantity ?? 0);
         const rejected = toNum(it.rejectedQuantity ?? 0);
+        const shortClosed = toNum(it.shortClosedQuantity ?? 0);
         return {
           id: it.id,
           productId: it.productId,
@@ -355,7 +520,11 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
           quantity: ordered,
           receivedQuantity: received,
           rejectedQuantity: rejected,
-          remainingQuantity: Math.max(0, fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received))),
+          shortClosedQuantity: shortClosed,
+          remainingQuantity: Math.max(
+            0,
+            fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received) - toMilliUnits(shortClosed))
+          ),
           unitCost: includeCosts ? toNum(it.unitCost) : null,
           lineTotal: includeCosts ? toNum(it.lineTotal) : null,
           batchNumber: it.batchNumber ?? null,
@@ -416,6 +585,7 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
     }));
 
     return {
+      generatedAt: now.toISOString(),
       kpis: {
         totalProducts: products.length,
         activeProducts: activeProducts.length,
@@ -432,6 +602,10 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
         pendingDeliveriesCount: pendingDeliveries.length,
       },
       categorySummaries: Array.from(categoryStatsMap.values()),
+      subcategoryBreakdown,
+      dailyTrend,
+      wastageBreakdown,
+      productRunwayDays,
       productsNeedingReplenishment: needingReplenishment,
       pendingDeliveries,
       fastMovingProducts,

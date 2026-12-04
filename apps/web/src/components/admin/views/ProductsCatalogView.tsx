@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Archive,
+  ClipboardCheck,
   Edit3,
   FolderKanban,
   History,
@@ -25,10 +26,12 @@ import {
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
+import { emitInventoryChanged } from '@/lib/inventorySync';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { getStockHealthStyle, StockHealthBadge } from '@/components/admin/StockHealthBadge';
 import {
   CategoryManagerDrawer,
+  EveningCountModal,
   ProductDetailDrawer,
   ProductFormModal,
   StockAdjustModal,
@@ -77,20 +80,41 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
     product: InventoryProductDto | null;
   }>({ open: openNewByDefault && canCreate, product: null });
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
+  const [eveningCountOpen, setEveningCountOpen] = useState(false);
   const [historyProductId, setHistoryProductId] = useState<string | null>(null);
+  const [runwayDays, setRunwayDays] = useState<Record<string, number | null>>({});
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const sp = new URLSearchParams(window.location.search);
     const qHealth = sp.get('health');
     const qCat = sp.get('categoryId');
+    const qSub = sp.get('subcategoryId');
     const qSearch = sp.get('search');
     const qNew = sp.get('new');
+    const qCount = sp.get('quickCount');
     if (qHealth) setHealthFilter(qHealth);
     if (qCat) setSelectedPrimaryCatId(qCat);
+    if (qSub) setSelectedSubCatId(qSub);
     if (qSearch) setSearch(qSearch);
     if (qNew === '1' && canCreate) setFormModal({ open: true, product: null });
-  }, [canCreate]);
+    if (qCount === '1' && canAdjust && !isWaiterView) setEveningCountOpen(true);
+  }, [canCreate, canAdjust, isWaiterView]);
+
+  // If a subcategory ID was navigated via ?categoryId= or ?subcategoryId=, sync primary + subcategory pills cleanly
+  useEffect(() => {
+    if (categories.length === 0) return;
+    if (selectedSubCatId && !selectedPrimaryCatId) {
+      const sub = categories.find((c) => c.id === selectedSubCatId);
+      if (sub?.parentId) setSelectedPrimaryCatId(sub.parentId);
+    } else if (selectedPrimaryCatId) {
+      const cat = categories.find((c) => c.id === selectedPrimaryCatId);
+      if (cat?.parentId) {
+        setSelectedPrimaryCatId(cat.parentId);
+        setSelectedSubCatId(cat.id);
+      }
+    }
+  }, [categories, selectedPrimaryCatId, selectedSubCatId]);
 
   const loadMetaAndSupport = useCallback(async () => {
     try {
@@ -106,10 +130,16 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
         const supList = await api.inventory.listSuppliers().catch(() => []);
         setSuppliers(supList);
       }
+      if (!isWaiterView && canUser(user, 'inventory.view')) {
+        api.inventory
+          .overview()
+          .then((ov) => setRunwayDays(ov.productRunwayDays ?? {}))
+          .catch(() => {});
+      }
     } catch {
       // ignore optional load errors
     }
-  }, [user]);
+  }, [user, isWaiterView]);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -165,6 +195,7 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
         title: p.isActive ? `Archived "${p.name}".` : `Restored "${p.name}".`,
         tone: 'accent',
       });
+      emitInventoryChanged('product-archive');
       await loadProducts();
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Action failed', tone: 'error' });
@@ -188,6 +219,16 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
       actions={
         !isWaiterView ? (
           <div className="flex flex-wrap items-center gap-2">
+            {canAdjust && (
+              <button
+                type="button"
+                onClick={() => setEveningCountOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#B6D0BD] bg-[#F4FAF5] px-4 py-2 text-xs font-semibold text-[#2B5838] hover:border-[#3F6A4A] transition-colors"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                <span>60-sec shelf count</span>
+              </button>
+            )}
             {(canCreate || canEdit) && (
               <button
                 type="button"
@@ -195,7 +236,7 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
               >
                 <FolderKanban className="h-3.5 w-3.5 text-cognac" />
-                <span>Manage Categories</span>
+                <span>Manage categories</span>
               </button>
             )}
             {canPurchase && (
@@ -322,11 +363,11 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
               }}
               className="w-full rounded-2xl border border-[#DECDB6] bg-white/90 px-3.5 py-2.5 text-xs font-medium text-dark-brown focus:border-cognac focus:outline-none"
             >
-              <option value="">All Stock Health</option>
-              <option value="OUT_OF_STOCK">Out of Stock</option>
-              <option value="CRITICAL">Critical Stock</option>
-              <option value="LOW">Low Stock</option>
-              <option value="HEALTHY">Healthy Stock</option>
+              <option value="">All shelf levels</option>
+              <option value="OUT_OF_STOCK">Finished</option>
+              <option value="CRITICAL">Almost finished</option>
+              <option value="LOW">Getting low</option>
+              <option value="HEALTHY">Well stocked</option>
             </select>
           </div>
 
@@ -367,17 +408,17 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#DECDB6]/80 bg-[#F7F0DF]/75 font-mono text-[10px] uppercase tracking-wider text-coffee-muted">
-                    <th className="py-3.5 px-4">ID</th>
-                    <th className="py-3.5 px-4">Company</th>
-                    <th className="py-3.5 px-4">Product Name</th>
+                  <tr className="border-b border-[#DECDB6]/80 bg-[#F7F0DF]/75 text-xs font-semibold text-coffee-muted">
+                    <th className="py-3.5 px-4">#</th>
+                    <th className="py-3.5 px-4">Brand</th>
+                    <th className="py-3.5 px-4">Item</th>
                     {(!isWaiterView || products.some((p) => p.currentQuantity !== null)) && (
-                      <th className="py-3.5 px-4 text-right">Current Stock</th>
+                      <th className="py-3.5 px-4 text-right">On shelf</th>
                     )}
-                    {!isWaiterView && <th className="py-3.5 px-4 text-right">Minimum Stock</th>}
+                    {!isWaiterView && <th className="py-3.5 px-4 text-right">Min keep</th>}
                     <th className="py-3.5 px-4">Status</th>
                     {!isWaiterView && canSeeCosts && (
-                      <th className="py-3.5 px-4 text-right">Cost / Unit</th>
+                      <th className="py-3.5 px-4 text-right">Unit cost</th>
                     )}
                     {!isWaiterView && <th className="py-3.5 px-4 text-right">Actions</th>}
                   </tr>
@@ -385,6 +426,7 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
                 <tbody className="divide-y divide-[#DECDB6]/65 text-sm">
                   {products.map((p) => {
                     const style = getStockHealthStyle(p.stockHealth);
+                    const estDays = runwayDays[p.id];
                     return (
                       <tr key={p.id} className={`transition-colors ${style.rowClass}`}>
                         <td className="py-3.5 px-4 font-mono text-xs font-semibold text-coffee-muted whitespace-nowrap">
@@ -393,9 +435,17 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
                         <td className="py-3.5 px-4 font-medium text-coffee">{p.companyName}</td>
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-dark-brown">{p.name}</div>
-                          <div className="text-[11px] text-coffee-muted">
+                          <div className="text-xs text-coffee-muted">
                             {p.categoryName}
                             {p.subcategory ? ` · ${p.subcategory}` : ''}
+                            {!isWaiterView &&
+                              estDays !== null &&
+                              estDays !== undefined &&
+                              (p.currentQuantity ?? 0) > 0 && (
+                                <span className="ml-2 inline-flex rounded-full bg-white/80 border border-[#DECDB6]/70 px-2 py-0.5 text-[11px] font-medium text-coffee">
+                                  ~{estDays}d left
+                                </span>
+                              )}
                             {!p.isActive && (
                               <span className="ml-2 rounded bg-beige px-1.5 py-0.5 text-[10px] font-semibold">
                                 Archived
@@ -656,6 +706,14 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
           productId={historyProductId}
           canSeeCosts={canSeeCosts}
           onClose={() => setHistoryProductId(null)}
+        />
+      )}
+
+      {eveningCountOpen && canAdjust && !isWaiterView && (
+        <EveningCountModal
+          products={products}
+          onClose={() => setEveningCountOpen(false)}
+          onSuccess={loadProducts}
         />
       )}
     </AdminShell>

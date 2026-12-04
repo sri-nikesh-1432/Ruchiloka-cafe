@@ -598,4 +598,293 @@ describe('Ruchiloka Inventory V2 Operations', () => {
     expect(preview.upload.rows![2].matchStatus).toBe('NEW_PRODUCT');
     expect(preview.upload.rows![3].matchStatus).toBe('DUPLICATE_ROW');
   });
+
+  it('splits undelivered items into a fresh purchase run (SPLIT_TO_NEW_ORDER) when vendor delivers short', async () => {
+    const app = createApp();
+    mockOwnerSession();
+
+    const purchaseId = '00000000-0000-4000-8000-000000000501';
+    const milkItemId = '00000000-0000-4000-8000-000000000502';
+    const beansItemId = '00000000-0000-4000-8000-000000000503';
+    const beansProd = {
+      ...SAMPLE_MILK,
+      id: '00000000-0000-4000-8000-000000000109',
+      productNumber: 2,
+      name: 'Coorg Arabica',
+      currentQuantity: 2,
+    };
+
+    prismaMock.client.inventoryPurchase.findUnique.mockResolvedValueOnce({
+      id: purchaseId,
+      purchaseNumber: 'PUR-20261204-ORIG',
+      status: PurchaseStatus.ORDERED,
+      supplierId: null,
+      supplier: null,
+      invoiceNumber: null,
+      purchaseDate: new Date(),
+      totalAmount: 1000,
+      notes: null,
+      createdBy: { email: OWNER_ACTOR.email },
+      items: [
+        {
+          id: milkItemId,
+          productId: SAMPLE_MILK.id,
+          quantity: 10,
+          receivedQuantity: 0,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 0,
+          unitCost: 54,
+          lineTotal: 540,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: SAMPLE_MILK,
+        },
+        {
+          id: beansItemId,
+          productId: beansProd.id,
+          quantity: 5,
+          receivedQuantity: 0,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 0,
+          unitCost: 100,
+          lineTotal: 500,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: beansProd,
+        },
+      ],
+      receipts: [],
+    });
+
+    prismaMock.client.inventoryPurchaseReceipt.findUnique.mockResolvedValueOnce(null);
+    prismaMock.client.inventoryProduct.findUniqueOrThrow.mockResolvedValueOnce(SAMPLE_MILK);
+    prismaMock.client.inventoryPurchaseItem.update.mockResolvedValue({});
+    prismaMock.client.inventoryProduct.update.mockResolvedValueOnce({ ...SAMPLE_MILK, currentQuantity: 16 });
+    prismaMock.client.inventoryBatch.create.mockResolvedValueOnce({});
+    prismaMock.client.inventoryStockMovement.create.mockResolvedValueOnce({});
+    prismaMock.client.inventoryAlert.updateMany.mockResolvedValue({ count: 0 });
+    prismaMock.client.inventoryAlert.findFirst.mockResolvedValue(null);
+    prismaMock.client.inventoryPurchaseReceipt.create.mockResolvedValueOnce({ id: 'rec-split-1' });
+    prismaMock.client.inventoryPurchaseItem.findMany.mockResolvedValueOnce([
+      { id: milkItemId, productId: SAMPLE_MILK.id, quantity: 10, receivedQuantity: 6, shortClosedQuantity: 0, unitCost: 54, notes: null },
+      { id: beansItemId, productId: beansProd.id, quantity: 5, receivedQuantity: 0, shortClosedQuantity: 0, unitCost: 100, notes: null },
+    ]);
+
+    const splitOrderMock = {
+      id: '00000000-0000-4000-8000-000000000599',
+      purchaseNumber: 'PUR-20261204-SPLT',
+      purchaseTitle: 'Missing items from PUR-20261204-ORIG',
+      status: PurchaseStatus.CONFIRMED,
+      supplierId: null,
+      supplier: null,
+      invoiceNumber: null,
+      purchaseDate: new Date(),
+      totalAmount: 716,
+      notes: 'Split automatically',
+      splitFromPurchaseId: purchaseId,
+      splitFromPurchase: { id: purchaseId, purchaseNumber: 'PUR-20261204-ORIG' },
+      splitChildOrders: [],
+      createdAt: new Date(),
+      createdBy: { email: OWNER_ACTOR.email },
+      items: [
+        {
+          id: 'split-item-1',
+          productId: SAMPLE_MILK.id,
+          quantity: 4,
+          receivedQuantity: 0,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 0,
+          unitCost: 54,
+          lineTotal: 216,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: SAMPLE_MILK,
+        },
+        {
+          id: 'split-item-2',
+          productId: beansProd.id,
+          quantity: 5,
+          receivedQuantity: 0,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 0,
+          unitCost: 100,
+          lineTotal: 500,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: beansProd,
+        },
+      ],
+      receipts: [],
+    };
+    prismaMock.client.inventoryPurchase.create.mockResolvedValueOnce(splitOrderMock);
+    prismaMock.client.inventoryPurchase.update.mockResolvedValueOnce({});
+    prismaMock.client.inventoryPurchase.findUniqueOrThrow.mockResolvedValueOnce({
+      id: purchaseId,
+      purchaseNumber: 'PUR-20261204-ORIG',
+      status: PurchaseStatus.RECEIVED,
+      supplierId: null,
+      supplier: null,
+      invoiceNumber: null,
+      purchaseDate: new Date(),
+      totalAmount: 1000,
+      notes: null,
+      createdAt: new Date(),
+      createdBy: { email: OWNER_ACTOR.email },
+      splitChildOrders: [{ id: splitOrderMock.id, purchaseNumber: splitOrderMock.purchaseNumber, status: PurchaseStatus.CONFIRMED }],
+      items: [
+        {
+          id: milkItemId,
+          productId: SAMPLE_MILK.id,
+          quantity: 10,
+          receivedQuantity: 6,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 4,
+          unitCost: 54,
+          lineTotal: 540,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: SAMPLE_MILK,
+        },
+        {
+          id: beansItemId,
+          productId: beansProd.id,
+          quantity: 5,
+          receivedQuantity: 0,
+          rejectedQuantity: 0,
+          shortClosedQuantity: 5,
+          unitCost: 100,
+          lineTotal: 500,
+          batchNumber: null,
+          manufacturingDate: null,
+          expiryDate: null,
+          notes: null,
+          product: beansProd,
+        },
+      ],
+      receipts: [],
+    });
+
+    const splitRes = await invokeApp(app, {
+      method: 'POST',
+      path: `/api/v1/admin/inventory/purchases/${purchaseId}/receive-stock`,
+      cookies: ['ruchiloka_session=owner-tok'],
+      body: {
+        idempotencyKey: 'split-key-1',
+        unreceivedAction: 'SPLIT_TO_NEW_ORDER',
+        splitTargetStatus: 'CONFIRMED',
+        items: [
+          { purchaseItemId: milkItemId, quantityReceived: 6, quantityRejected: 0 },
+          { purchaseItemId: beansItemId, quantityReceived: 0, quantityRejected: 0 },
+        ],
+      },
+    });
+
+    expect(splitRes.status).toBe(200);
+    expect(splitRes.body.data.status).toBe('RECEIVED');
+    expect(splitRes.body.data.items[0].remainingQuantity).toBe(0);
+    expect(splitRes.body.data.items[0].shortClosedQuantity).toBe(4);
+    expect(splitRes.body.data.splitPurchase).toBeTruthy();
+    expect(splitRes.body.data.splitPurchase.items).toHaveLength(2);
+    expect(splitRes.body.data.splitPurchase.items[0].quantity).toBe(4);
+    expect(splitRes.body.data.splitPurchase.items[1].quantity).toBe(5);
+  });
+
+  it('computes real-time 14-day flow, wastage breakdown, runway & redacts valuation without inventory.cost.view', async () => {
+    const app = createApp();
+    // Session WITHOUT inventory.cost.view
+    prismaMock.client.session.findUnique.mockResolvedValueOnce({
+      id: 'sess-inv',
+      tokenHash: 'hash',
+      expiresAt: new Date(Date.now() + 3600_000),
+      user: {
+        id: 'inv-user-1',
+        email: 'inventory@example.com',
+        name: 'Rohan',
+        phone: null,
+        role: UserRole.CUSTOMER,
+        avatarUrl: null,
+        emailVerified: true,
+        isActive: true,
+        createdAt: new Date(),
+      },
+    });
+    prismaMock.client.staffMember.findUnique.mockResolvedValueOnce({
+      id: 'sm-inv',
+      userId: 'inv-user-1',
+      status: StaffStatus.ACTIVE,
+      department: 'Stockroom',
+      role: {
+        id: 'role-inv',
+        slug: 'inventory_staff',
+        name: 'Inventory Staff',
+        isSuperAdmin: false,
+        permissions: [{ permission: { key: 'inventory.view' } }],
+      },
+      overrides: [],
+    });
+
+    const today = new Date();
+    prismaMock.client.inventoryProduct.findMany.mockResolvedValueOnce([SAMPLE_MILK]);
+    prismaMock.client.inventoryCategory.findMany.mockResolvedValueOnce([
+      { id: SAMPLE_MILK.categoryId, name: 'Food & Beverages', slug: 'food-beverages', groupKind: 'FOOD_BEVERAGES', isActive: true, parentId: null, displayOrder: 1 },
+    ]);
+    prismaMock.client.inventoryAlert.count.mockResolvedValueOnce(0);
+    prismaMock.client.inventoryUpload.findMany.mockResolvedValueOnce([]);
+    prismaMock.client.inventoryPurchase.findMany.mockResolvedValueOnce([]);
+    prismaMock.client.inventoryStockMovement.findMany
+      .mockResolvedValueOnce([]) // recentMovements
+      .mockResolvedValueOnce([
+        {
+          id: 'm1',
+          productId: SAMPLE_MILK.id,
+          movementType: 'PURCHASE_RECEIVED',
+          quantityChange: 12,
+          createdAt: today,
+          product: SAMPLE_MILK,
+        },
+        {
+          id: 'm2',
+          productId: SAMPLE_MILK.id,
+          movementType: 'WASTAGE',
+          quantityChange: -3,
+          createdAt: today,
+          product: SAMPLE_MILK,
+        },
+        {
+          id: 'm3',
+          productId: SAMPLE_MILK.id,
+          movementType: 'MANUAL_DECREASE',
+          quantityChange: -12,
+          createdAt: today,
+          product: SAMPLE_MILK,
+        },
+      ]);
+
+    const res = await invokeApp(app, {
+      method: 'GET',
+      path: '/api/v1/admin/inventory/overview',
+      cookies: ['ruchiloka_session=inv-tok'],
+    });
+
+    expect(res.status).toBe(200);
+    const data = res.body.data;
+    expect(data.kpis.totalInventoryValuationInr).toBeNull();
+    expect(data.subcategoryBreakdown[0].valuationInr).toBeNull();
+    expect(data.dailyTrend).toHaveLength(14);
+    expect(data.dailyTrend[13].stockIn).toBe(12);
+    expect(data.dailyTrend[13].stockOut).toBe(15);
+    expect(data.dailyTrend[13].wastageOut).toBe(3);
+    // 10 L current / (15 L / 30 days = 0.5 L/day) = 20 days remaining
+    expect(data.productRunwayDays[SAMPLE_MILK.id]).toBe(20);
+  });
 });

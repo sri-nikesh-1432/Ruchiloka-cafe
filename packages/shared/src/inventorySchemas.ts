@@ -381,6 +381,8 @@ export const UpdatePurchaseStatusSchema = z.object({
 export const ReceivePurchaseStockSchema = z.object({
   idempotencyKey: z.string().trim().max(120).optional(),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  unreceivedAction: z.enum(['BACKORDER', 'SPLIT_TO_NEW_ORDER', 'CLOSE_SHORT']).default('BACKORDER'),
+  splitTargetStatus: z.enum(['DRAFT', 'CONFIRMED']).default('CONFIRMED'),
   items: z
     .array(
       z.object({
@@ -389,6 +391,7 @@ export const ReceivePurchaseStockSchema = z.object({
         quantityRejected: NonNegativeQty.default(0),
         rejectionReason: z.string().trim().max(240).optional().or(z.literal('')),
         unitCost: NonNegativeMoney.optional(),
+        batchNumber: z.string().trim().max(80).optional().or(z.literal('')),
         expiryDate: z.string().optional().or(z.literal('')),
       })
     )

@@ -787,21 +787,24 @@ model InventoryPurchase {
   orderedAt      DateTime?      @map("ordered_at")
   receivedById   String?        @map("received_by_id") @db.Uuid
   receivedAt     DateTime?      @map("received_at")
-  cancelledById  String?        @map("cancelled_by_id") @db.Uuid
-  cancelledAt    DateTime?      @map("cancelled_at")
-  createdAt      DateTime       @default(now()) @map("created_at")
-  updatedAt      DateTime       @updatedAt @map("updated_at")
+  cancelledById        String?        @map("cancelled_by_id") @db.Uuid
+  cancelledAt          DateTime?      @map("cancelled_at")
+  splitFromPurchaseId  String?        @map("split_from_purchase_id") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
 
-  supplier    InventorySupplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  createdBy   User                       @relation("CreatedPurchaseByUser", fields: [createdById], references: [id], onDelete: Restrict)
-  confirmedBy User?                      @relation("ConfirmedPurchaseByUser", fields: [confirmedById], references: [id], onDelete: SetNull)
-  orderedBy   User?                      @relation("OrderedPurchaseByUser", fields: [orderedById], references: [id], onDelete: SetNull)
-  receivedBy  User?                      @relation("ReceivedPurchaseByUser", fields: [receivedById], references: [id], onDelete: SetNull)
-  cancelledBy User?                      @relation("CancelledPurchaseByUser", fields: [cancelledById], references: [id], onDelete: SetNull)
-  items       InventoryPurchaseItem[]
-  receipts    InventoryPurchaseReceipt[]
-  batches     InventoryBatch[]
-  movements   InventoryStockMovement[]
+  supplier          InventorySupplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  createdBy         User                       @relation("CreatedPurchaseByUser", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy       User?                      @relation("ConfirmedPurchaseByUser", fields: [confirmedById], references: [id], onDelete: SetNull)
+  orderedBy         User?                      @relation("OrderedPurchaseByUser", fields: [orderedById], references: [id], onDelete: SetNull)
+  receivedBy        User?                      @relation("ReceivedPurchaseByUser", fields: [receivedById], references: [id], onDelete: SetNull)
+  cancelledBy       User?                      @relation("CancelledPurchaseByUser", fields: [cancelledById], references: [id], onDelete: SetNull)
+  splitFromPurchase InventoryPurchase?         @relation("PurchaseSplitChain", fields: [splitFromPurchaseId], references: [id], onDelete: SetNull)
+  splitChildOrders  InventoryPurchase[]        @relation("PurchaseSplitChain")
+  items             InventoryPurchaseItem[]
+  receipts          InventoryPurchaseReceipt[]
+  batches           InventoryBatch[]
+  movements         InventoryStockMovement[]
 
   @@index([status, purchaseDate])
   @@index([supplierId])
@@ -809,14 +812,15 @@ model InventoryPurchase {
 }
 
 model InventoryPurchaseItem {
-  id                String    @id @default(uuid()) @db.Uuid
-  purchaseId        String    @map("purchase_id") @db.Uuid
-  productId         String    @map("product_id") @db.Uuid
-  quantity          Decimal   @db.Decimal(12, 3)
-  receivedQuantity  Decimal   @default(0) @map("received_quantity") @db.Decimal(12, 3)
-  rejectedQuantity  Decimal   @default(0) @map("rejected_quantity") @db.Decimal(12, 3)
-  unitCost          Decimal   @map("unit_cost") @db.Decimal(12, 2)
-  lineTotal         Decimal   @map("line_total") @db.Decimal(12, 2)
+  id                  String    @id @default(uuid()) @db.Uuid
+  purchaseId          String    @map("purchase_id") @db.Uuid
+  productId           String    @map("product_id") @db.Uuid
+  quantity            Decimal   @db.Decimal(12, 3)
+  receivedQuantity    Decimal   @default(0) @map("received_quantity") @db.Decimal(12, 3)
+  rejectedQuantity    Decimal   @default(0) @map("rejected_quantity") @db.Decimal(12, 3)
+  shortClosedQuantity Decimal   @default(0) @map("short_closed_quantity") @db.Decimal(12, 3)
+  unitCost            Decimal   @map("unit_cost") @db.Decimal(12, 2)
+  lineTotal           Decimal   @map("line_total") @db.Decimal(12, 2)
   batchNumber       String?   @map("batch_number")
   manufacturingDate DateTime? @map("manufacturing_date")
   expiryDate        DateTime? @map("expiry_date")

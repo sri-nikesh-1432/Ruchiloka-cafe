@@ -705,6 +705,8 @@ export const api = {
       data: {
         idempotencyKey?: string;
         notes?: string;
+        unreceivedAction?: 'BACKORDER' | 'SPLIT_TO_NEW_ORDER' | 'CLOSE_SHORT';
+        splitTargetStatus?: 'DRAFT' | 'CONFIRMED';
         items: Array<{
           purchaseItemId: string;
           quantityReceived: number;

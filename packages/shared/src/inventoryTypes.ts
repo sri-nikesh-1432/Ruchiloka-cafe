@@ -329,6 +329,7 @@ export interface PurchaseItemDto {
   quantity: number;
   receivedQuantity: number;
   rejectedQuantity: number;
+  shortClosedQuantity: number;
   remainingQuantity: number;
   unitCost: number | null;
   lineTotal: number | null;
@@ -382,6 +383,10 @@ export interface PurchaseDto {
   receivedAt: string | null;
   cancelledByEmail: string | null;
   cancelledAt: string | null;
+  splitFromPurchaseId: string | null;
+  splitFromPurchaseNumber: string | null;
+  splitChildPurchases: Array<{ id: string; purchaseNumber: string; status: PurchaseStatus }>;
+  splitPurchase?: PurchaseDto | null;
   createdAt: string;
   items: PurchaseItemDto[];
   receipts: PurchaseReceiptDto[];
@@ -448,7 +453,34 @@ export interface UsageInsightItemDto {
   lastMovementAt: string | null;
 }
 
+export interface DailyStockFlowPointDto {
+  date: string;
+  label: string;
+  stockIn: number;
+  stockOut: number;
+  wastageOut: number;
+  eventsCount: number;
+}
+
+export interface SubcategoryAnalyticsDto {
+  categoryId: string;
+  name: string;
+  parentName: string | null;
+  groupKind: CategoryGroupKind;
+  productCount: number;
+  urgentCount: number;
+  valuationInr: number | null;
+}
+
+export interface WastageBreakdownItemDto {
+  category: 'DAMAGED' | 'EXPIRED' | 'WASTAGE' | 'INTERNAL_USE';
+  label: string;
+  totalQty: number;
+  eventsCount: number;
+}
+
 export interface InventoryOverviewDto {
+  generatedAt: string;
   kpis: {
     totalProducts: number;
     activeProducts: number;
@@ -465,6 +497,10 @@ export interface InventoryOverviewDto {
     pendingDeliveriesCount: number;
   };
   categorySummaries: CategoryHealthSummaryDto[];
+  subcategoryBreakdown: SubcategoryAnalyticsDto[];
+  dailyTrend: DailyStockFlowPointDto[];
+  wastageBreakdown: WastageBreakdownItemDto[];
+  productRunwayDays: Record<string, number | null>;
   productsNeedingReplenishment: InventoryProductDto[];
   pendingDeliveries: PurchaseDto[];
   fastMovingProducts: UsageInsightItemDto[];

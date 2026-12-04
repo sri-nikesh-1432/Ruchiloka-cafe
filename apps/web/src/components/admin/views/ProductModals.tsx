@@ -6,8 +6,11 @@ import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Archive,
+  ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   FolderKanban,
   Loader2,
   Minus,
@@ -32,6 +35,7 @@ import {
 } from '@ruchiloka/shared';
 import { api } from '@/lib/api/endpoints';
 import { useApp } from '@/context/AppContext';
+import { emitInventoryChanged } from '@/lib/inventorySync';
 import { getStockHealthStyle, StockHealthBadge } from '@/components/admin/StockHealthBadge';
 
 // ---------------------------------------------------------------------------
@@ -160,6 +164,7 @@ export function StockAdjustModal({
         title: `Updated #${product.productNumber} ${product.name} to ${previewFinal} ${product.unitAbbreviation}.`,
         tone: 'accent',
       });
+      emitInventoryChanged('product-adjust');
       await onSuccess();
       onClose();
     } catch (err) {
@@ -518,6 +523,7 @@ export function ProductFormModal({
         pushToast({ title: `Added Product #${created.productNumber} (${created.name}).`, tone: 'accent' });
       }
       await onSuccess();
+      emitInventoryChanged('product-save');
       onClose();
     } catch (err) {
       pushToast({
@@ -876,6 +882,7 @@ export function CategoryManagerDrawer({
       });
       pushToast({ title: `Created "${newName.trim()}".`, tone: 'accent' });
       setNewName('');
+      emitInventoryChanged('category-save');
       await onRefresh();
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Unable to create category', tone: 'error' });
@@ -894,6 +901,7 @@ export function CategoryManagerDrawer({
       await api.inventory.updateCategory(cat.id, { name: renameText.trim() });
       pushToast({ title: `Renamed to "${renameText.trim()}".`, tone: 'accent' });
       setRenamingId(null);
+      emitInventoryChanged('category-save');
       await onRefresh();
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Rename failed', tone: 'error' });
@@ -918,6 +926,7 @@ export function CategoryManagerDrawer({
       });
       setArchivingTarget(null);
       setMoveToId('');
+      emitInventoryChanged('category-save');
       await onRefresh();
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Unable to update category', tone: 'error' });
@@ -1328,6 +1337,273 @@ export function ProductDetailDrawer({
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Guided 60-Second Evening Shelf Count Modal
+// ---------------------------------------------------------------------------
+export function EveningCountModal({
+  products,
+  onClose,
+  onSuccess,
+}: {
+  products: InventoryProductDto[];
+  onClose: () => void;
+  onSuccess: () => Promise<void>;
+}) {
+  const { pushToast } = useApp();
+  const queue = React.useMemo(() => {
+    const active = products.filter((p) => p.isActive);
+    const weight = (h: InventoryProductDto['stockHealth']) =>
+      h === 'OUT_OF_STOCK' ? 0 : h === 'CRITICAL' ? 1 : h === 'LOW' ? 2 : 3;
+    return [...active]
+      .sort((a, b) => weight(a.stockHealth) - weight(b.stockHealth))
+      .slice(0, 15);
+  }, [products]);
+
+  const [index, setIndex] = useState(0);
+  const [counts, setCounts] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const p of queue) {
+      init[p.id] = String(p.currentQuantity ?? 0);
+    }
+    return init;
+  });
+  const [saving, setSaving] = useState(false);
+  const [updatedCount, setUpdatedCount] = useState(0);
+  const [checkedCount, setCheckedCount] = useState(0);
+  const [completed, setCompleted] = useState(queue.length === 0);
+
+  const current = queue[index];
+
+  const finishRound = async (changesMade: number) => {
+    setCompleted(true);
+    if (changesMade > 0) {
+      emitInventoryChanged('evening-count');
+      await onSuccess();
+    }
+  };
+
+  const handleConfirmStep = async (skipChange = false) => {
+    if (!current) {
+      await finishRound(updatedCount);
+      return;
+    }
+
+    const raw = counts[current.id] ?? '';
+    const existing = current.currentQuantity ?? 0;
+
+    if (!skipChange) {
+      if (raw.trim() === '') {
+        pushToast({ title: 'Enter how many you see on the shelf (0 or more).', tone: 'error' });
+        return;
+      }
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        pushToast({ title: 'Enter a valid non-negative count.', tone: 'error' });
+        return;
+      }
+      if (!current.allowDecimal && !Number.isInteger(parsed)) {
+        pushToast({
+          title: `Whole numbers only for ${current.name} (${current.unitAbbreviation}).`,
+          tone: 'error',
+        });
+        return;
+      }
+
+      if (Math.abs(parsed - existing) > 0.0001) {
+        setSaving(true);
+        try {
+          await api.inventory.adjustStock(current.id, {
+            mode: 'SET_EXACT',
+            quantityValue: parsed,
+            expectedVersion: current.version,
+            reasonCode: 'PHYSICAL_STOCK_CORRECTION',
+            notes: '60-second evening shelf count',
+          });
+          const nextUpdated = updatedCount + 1;
+          setUpdatedCount(nextUpdated);
+          setCheckedCount((c) => c + 1);
+          emitInventoryChanged('evening-count');
+          if (index + 1 >= queue.length) {
+            await onSuccess();
+            setCompleted(true);
+            return;
+          }
+          setIndex((i) => i + 1);
+        } catch (err) {
+          pushToast({
+            title: err instanceof Error ? err.message : 'Unable to save shelf count',
+            tone: 'error',
+          });
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+    }
+
+    setCheckedCount((c) => c + 1);
+    if (index + 1 >= queue.length) {
+      await finishRound(updatedCount);
+    } else {
+      setIndex((i) => i + 1);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-dark-brown/40 backdrop-blur-xs p-4">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        className="w-full max-w-md rounded-3xl glass-modal p-6 sm:p-7 space-y-5"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[#DECDB6]/70 pb-4">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cognac">
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              60-second evening shelf count
+            </span>
+            <h3 className="mt-0.5 font-serif text-2xl font-semibold text-dark-brown">
+              {completed ? 'Shelf check finished' : `Item ${index + 1} of ${queue.length}`}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (updatedCount > 0) void onSuccess();
+              onClose();
+            }}
+            aria-label="Close evening shelf count"
+            className="rounded-full p-1.5 text-coffee-muted hover:bg-beige"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {completed || !current ? (
+          <div className="space-y-4 text-center py-4">
+            <CheckCircle2 className="mx-auto h-10 w-10 text-[#3F6A4A]" />
+            <div className="space-y-1">
+              <p className="font-serif text-xl font-semibold text-dark-brown">
+                Great job! Checked {checkedCount} item{checkedCount === 1 ? '' : 's'}
+              </p>
+              <p className="text-xs text-coffee-muted">
+                {updatedCount > 0
+                  ? `${updatedCount} shelf count${updatedCount === 1 ? '' : 's'} saved to your stock log.`
+                  : 'Every checked item matched what was already on screen.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full bg-dark-brown px-6 py-2.5 text-xs font-semibold text-cream hover:bg-coffee"
+            >
+              Done
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="h-1.5 w-full rounded-full bg-beige overflow-hidden">
+              <div
+                className="h-full bg-cognac transition-all duration-300"
+                style={{ width: `${Math.round(((index + 1) / queue.length) * 100)}%` }}
+              />
+            </div>
+
+            <div className="rounded-2xl border border-[#DECDB6] bg-white/85 p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="font-mono text-xs text-coffee-muted">
+                    #{current.productNumber} · {current.companyName}
+                  </span>
+                  <h4 className="font-serif text-xl font-semibold text-dark-brown">
+                    {current.name}
+                  </h4>
+                  <p className="text-xs text-coffee-muted">
+                    System currently says:{' '}
+                    <strong className="font-mono text-dark-brown">
+                      {formatStockQuantity(current.currentQuantity ?? 0, current.unitAbbreviation)}
+                    </strong>
+                  </p>
+                </div>
+                <StockHealthBadge health={current.stockHealth} compact />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-coffee mb-1.5">
+                  Actual count on shelf right now ({current.unitAbbreviation})
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = Math.max(0, Number(counts[current.id] ?? 0) - 1);
+                      setCounts((prev) => ({
+                        ...prev,
+                        [current.id]: String(Number(v.toFixed(3))),
+                      }));
+                    }}
+                    className="h-10 w-10 rounded-xl border border-[#DECDB6] bg-white flex items-center justify-center text-coffee hover:border-cognac"
+                    aria-label="Decrease shelf count by 1"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min="0"
+                    step={current.allowDecimal ? '0.001' : '1'}
+                    value={counts[current.id] ?? ''}
+                    onChange={(e) =>
+                      setCounts((prev) => ({ ...prev, [current.id]: e.target.value }))
+                    }
+                    className="flex-1 rounded-xl border border-[#DECDB6] bg-white px-4 py-2 text-center font-mono text-lg font-bold text-dark-brown tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = Number(counts[current.id] ?? 0) + 1;
+                      setCounts((prev) => ({
+                        ...prev,
+                        [current.id]: String(Number(v.toFixed(3))),
+                      }));
+                    }}
+                    className="h-10 w-10 rounded-xl border border-[#DECDB6] bg-white flex items-center justify-center text-dark-brown hover:border-[#3F6A4A]"
+                    aria-label="Increase shelf count by 1"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleConfirmStep(true)}
+                className="rounded-full border border-[#DECDB6] bg-white px-4 py-2.5 text-xs font-semibold text-coffee hover:border-cognac"
+              >
+                Looks same · Skip
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleConfirmStep(false)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-5 py-2.5 text-xs font-semibold text-cream hover:bg-coffee disabled:opacity-50"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {index + 1 >= queue.length ? 'Save & finish' : 'Confirm & next'}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </motion.div>
     </div>
   );
 }

@@ -29,8 +29,26 @@ import type { PermissionKey, StockAlertDto } from '@ruchiloka/shared';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser, canUserAny, isActiveStaff } from '@/lib/auth/permissions';
+import { subscribeInventoryChanges } from '@/lib/inventorySync';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { LotusMandalaWatermark, ToranBorderStrip } from '@/components/brand/TraditionalOrnaments';
+
+function formatAlertBadge(alertType: string): string {
+  switch (alertType) {
+    case 'OUT_OF_STOCK':
+      return 'Finished';
+    case 'CRITICAL_STOCK':
+      return 'Almost finished';
+    case 'LOW_STOCK':
+      return 'Getting low';
+    case 'EXPIRING_SOON':
+      return 'Expiring soon';
+    case 'EXPIRED':
+      return 'Expired';
+    default:
+      return alertType.replace(/_/g, ' ');
+  }
+}
 
 interface SidebarItem {
   label: string;
@@ -87,11 +105,16 @@ export function AdminShell({
 
   useEffect(() => {
     if (!authLoading && staffActive && canUser(user, 'inventory.view') && !isWaiterExperience) {
-      api.inventory
-        .listAlerts({ status: 'ACTIVE' })
-        .then(setActiveAlerts)
-        .catch(() => {});
+      const fetchAlerts = () => {
+        api.inventory
+          .listAlerts({ status: 'ACTIVE' })
+          .then(setActiveAlerts)
+          .catch(() => {});
+      };
+      fetchAlerts();
+      return subscribeInventoryChanges(fetchAlerts);
     }
+    return undefined;
   }, [authLoading, staffActive, user, isWaiterExperience]);
 
   useEffect(() => {
@@ -239,7 +262,7 @@ export function AdminShell({
     if (visible.length === 0) return null;
     return (
       <div className="space-y-1.5">
-        <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-coffee-soft">
+        <p className="px-3 text-xs font-medium text-coffee-soft">
           {heading}
         </p>
         <div className="space-y-1">
@@ -286,8 +309,8 @@ export function AdminShell({
       <div className="space-y-6 overflow-y-auto pr-1">
         <div className="flex items-center justify-between px-1.5 pt-1">
           <BrandLogo variant="light" layout="lockup" size="sm" href={isWaiterExperience ? '/admin/products' : '/admin/dashboard'} showSubtext={false} />
-          <span className="rounded-full border border-cognac/30 bg-cognac/10 px-2.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-widest text-cognac">
-            Internal
+          <span className="rounded-full border border-cognac/30 bg-cognac/10 px-2.5 py-0.5 font-sans text-[11px] font-medium text-cognac">
+            Staff
           </span>
         </div>
 
@@ -297,17 +320,17 @@ export function AdminShell({
             <span className="font-sans text-xs font-semibold text-dark-brown truncate">
               {user?.name || 'Ruchiloka Team'}
             </span>
-            <span className="inline-flex shrink-0 items-center rounded-full bg-[#E8F2EA] px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[#2B5838]">
+            <span className="inline-flex shrink-0 items-center rounded-full bg-[#E8F2EA] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[#2B5838]">
               {user?.staff?.roleName || 'Staff'}
             </span>
           </div>
-          <p className="mt-0.5 font-mono text-[11px] text-coffee-muted truncate">{user?.email}</p>
+          <p className="mt-0.5 font-sans text-[11px] text-coffee-muted truncate">{user?.email}</p>
         </div>
 
         <nav aria-label="Operations Navigation" className="space-y-6">
-          {renderGroup(isWaiterExperience ? 'Service Floor' : 'Inventory Workspace', coreWorkspaceItems)}
-          {renderGroup('Alerts & Reports', operationsItems)}
-          {renderGroup('Team & Governance', teamItems)}
+          {renderGroup(isWaiterExperience ? 'Service floor' : 'Daily operations', coreWorkspaceItems)}
+          {renderGroup('Reports & vendors', operationsItems)}
+          {renderGroup('Team & rules', teamItems)}
         </nav>
       </div>
 
@@ -318,7 +341,7 @@ export function AdminShell({
           className="flex w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-[#84180E] hover:bg-[#FDE2DF]/70 transition-colors"
         >
           <LogOut className="h-4 w-4 shrink-0" />
-          <span>Sign Out Safely</span>
+          <span>Sign out</span>
         </button>
       </div>
     </div>
@@ -425,13 +448,13 @@ export function AdminShell({
                                     #{a.productNumber} {a.productName}
                                   </span>
                                   <span
-                                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                    className={`shrink-0 rounded-full px-2.5 py-0.5 font-sans text-[11px] font-medium ${
                                       a.alertType === 'OUT_OF_STOCK' || a.alertType === 'CRITICAL_STOCK'
                                         ? 'bg-[#FDE2DF] text-[#A82419]'
                                         : 'bg-[#FDF1DE] text-[#8E5316]'
                                     }`}
                                   >
-                                    {a.alertType.replace(/_/g, ' ')}
+                                    {formatAlertBadge(a.alertType)}
                                   </span>
                                 </div>
                                 <p className="mt-1 text-coffee-muted">{a.message}</p>
@@ -448,10 +471,10 @@ export function AdminShell({
               {!isWaiterExperience && canUser(user, 'inventory.adjust') && (
                 <Link
                   href="/admin/products"
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-cream hover:bg-coffee shadow-xs transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold text-cream hover:bg-coffee shadow-xs transition-colors"
                 >
                   <Sliders className="h-3.5 w-3.5 text-cognac-light" />
-                  <span>Quick Stock</span>
+                  <span>Quick stock</span>
                 </Link>
               )}
             </div>

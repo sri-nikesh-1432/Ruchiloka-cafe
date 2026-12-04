@@ -178,6 +178,8 @@ const PURCHASE_INCLUDE = {
   orderedBy: { select: { email: true } },
   receivedBy: { select: { email: true } },
   cancelledBy: { select: { email: true } },
+  splitFromPurchase: { select: { id: true, purchaseNumber: true } },
+  splitChildOrders: { select: { id: true, purchaseNumber: true, status: true } },
   items: {
     include: {
       product: { include: { unit: true, category: true, subcategoryRef: true } },
@@ -218,12 +220,23 @@ function mapPurchaseDto(row: any, includeCosts: boolean): PurchaseDto {
     receivedAt: row.receivedAt?.toISOString() ?? null,
     cancelledByEmail: row.cancelledBy?.email ?? null,
     cancelledAt: row.cancelledAt?.toISOString() ?? null,
+    splitFromPurchaseId: row.splitFromPurchaseId ?? null,
+    splitFromPurchaseNumber: row.splitFromPurchase?.purchaseNumber ?? null,
+    splitChildPurchases: (row.splitChildOrders ?? []).map((sc: any) => ({
+      id: sc.id,
+      purchaseNumber: sc.purchaseNumber,
+      status: sc.status,
+    })),
     createdAt: row.createdAt.toISOString(),
     items: (row.items ?? []).map((item: any) => {
       const ordered = fromMilliUnits(toMilliUnits(toNum(item.quantity)));
       const received = fromMilliUnits(toMilliUnits(toNum(item.receivedQuantity ?? 0)));
       const rejected = fromMilliUnits(toMilliUnits(toNum(item.rejectedQuantity ?? 0)));
-      const remaining = Math.max(0, fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received)));
+      const shortClosed = fromMilliUnits(toMilliUnits(toNum(item.shortClosedQuantity ?? 0)));
+      const remaining = Math.max(
+        0,
+        fromMilliUnits(toMilliUnits(ordered) - toMilliUnits(received) - toMilliUnits(shortClosed))
+      );
       return {
         id: item.id,
         productId: item.productId,
@@ -238,6 +251,7 @@ function mapPurchaseDto(row: any, includeCosts: boolean): PurchaseDto {
         quantity: ordered,
         receivedQuantity: received,
         rejectedQuantity: rejected,
+        shortClosedQuantity: shortClosed,
         remainingQuantity: remaining,
         unitCost: includeCosts ? fromPaise(toPaise(toNum(item.unitCost))) : null,
         lineTotal: includeCosts ? fromPaise(toPaise(toNum(item.lineTotal))) : null,
@@ -299,7 +313,9 @@ export async function getPurchaseListSuggestions(
       for (const item of pur.items) {
         const remMilli = Math.max(
           0,
-          toMilliUnits(toNum(item.quantity)) - toMilliUnits(toNum((item as { receivedQuantity?: unknown }).receivedQuantity ?? 0))
+          toMilliUnits(toNum(item.quantity)) -
+            toMilliUnits(toNum((item as { receivedQuantity?: unknown }).receivedQuantity ?? 0)) -
+            toMilliUnits(toNum((item as { shortClosedQuantity?: unknown }).shortClosedQuantity ?? 0))
         );
         if (remMilli > 0) {
           pendingByProductMilli.set(
@@ -454,6 +470,8 @@ async function applyPurchaseReceiptLinesInTx(
     actor: AuthenticatedRequestUser;
     idempotencyKey?: string;
     notes?: string;
+    unreceivedAction?: 'BACKORDER' | 'SPLIT_TO_NEW_ORDER' | 'CLOSE_SHORT';
+    splitTargetStatus?: 'DRAFT' | 'CONFIRMED';
     lines: Array<{
       purchaseItemId: string;
       quantityReceived: number;
@@ -465,8 +483,16 @@ async function applyPurchaseReceiptLinesInTx(
       expiryDate?: string;
     }>;
   }
-): Promise<void> {
-  const { purchase, actor, lines, idempotencyKey, notes } = params;
+): Promise<{ splitPurchaseRow: any | null }> {
+  const {
+    purchase,
+    actor,
+    lines,
+    idempotencyKey,
+    notes,
+    unreceivedAction = 'BACKORDER',
+    splitTargetStatus = 'CONFIRMED',
+  } = params;
 
   if (idempotencyKey) {
     const existingReceipt = await tx.inventoryPurchaseReceipt.findUnique({
@@ -474,7 +500,7 @@ async function applyPurchaseReceiptLinesInTx(
     });
     if (existingReceipt) {
       // Idempotent duplicate delivery prevention: do not double-add stock
-      return;
+      return { splitPurchaseRow: null };
     }
   }
 
@@ -499,7 +525,8 @@ async function applyPurchaseReceiptLinesInTx(
 
     const orderedMilli = toMilliUnits(toNum(purchaseItem.quantity));
     const prevReceivedMilli = toMilliUnits(toNum(purchaseItem.receivedQuantity ?? 0));
-    const remainingMilli = Math.max(0, orderedMilli - prevReceivedMilli);
+    const prevShortMilli = toMilliUnits(toNum(purchaseItem.shortClosedQuantity ?? 0));
+    const remainingMilli = Math.max(0, orderedMilli - prevReceivedMilli - prevShortMilli);
 
     const recvQty = fromMilliUnits(toMilliUnits(line.quantityReceived ?? 0));
     const rejQty = fromMilliUnits(toMilliUnits(line.quantityRejected ?? 0));
@@ -624,7 +651,7 @@ async function applyPurchaseReceiptLinesInTx(
     });
   }
 
-  if (receiptItemCreates.length === 0) {
+  if (receiptItemCreates.length === 0 && unreceivedAction === 'BACKORDER') {
     throw new HttpError(
       400,
       'Please enter at least one received or damaged quantity greater than zero.',
@@ -632,41 +659,133 @@ async function applyPurchaseReceiptLinesInTx(
     );
   }
 
-  const receiptNumber = `RCV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-  await tx.inventoryPurchaseReceipt.create({
-    data: {
-      purchaseId: purchase.id,
-      receiptNumber,
-      idempotencyKey: idempotencyKey || null,
-      notes: notes?.trim() || null,
-      receivedById: actor.id,
-      items: { create: receiptItemCreates },
-    },
-  });
+  if (receiptItemCreates.length > 0) {
+    const receiptNumber = `RCV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    await tx.inventoryPurchaseReceipt.create({
+      data: {
+        purchaseId: purchase.id,
+        receiptNumber,
+        idempotencyKey: idempotencyKey || null,
+        notes: notes?.trim() || null,
+        receivedById: actor.id,
+        items: { create: receiptItemCreates },
+      },
+    });
+  }
 
-  // Compute updated completion state cleanly
+  // Compute updated completion & handle SPLIT_TO_NEW_ORDER or CLOSE_SHORT for remaining undelivered quantities
   const refreshedItems = await tx.inventoryPurchaseItem.findMany({
     where: { purchaseId: purchase.id },
   });
-  const allFulfilled = refreshedItems.every(
-    (it: any) => toMilliUnits(toNum(it.receivedQuantity ?? 0)) >= toMilliUnits(toNum(it.quantity))
-  );
+
+  const unreceivedSlices: Array<{
+    purchaseItemId: string;
+    productId: string;
+    remainingQty: number;
+    unitCost: number;
+    notes: string | null;
+  }> = [];
+
+  for (const it of refreshedItems as any[]) {
+    const remMilli = Math.max(
+      0,
+      toMilliUnits(toNum(it.quantity)) -
+        toMilliUnits(toNum(it.receivedQuantity ?? 0)) -
+        toMilliUnits(toNum(it.shortClosedQuantity ?? 0))
+    );
+    if (remMilli > 0) {
+      unreceivedSlices.push({
+        purchaseItemId: it.id,
+        productId: it.productId,
+        remainingQty: fromMilliUnits(remMilli),
+        unitCost: fromPaise(toPaise(toNum(it.unitCost))),
+        notes: it.notes ?? null,
+      });
+    }
+  }
+
+  let splitPurchaseRow: any | null = null;
+  if (unreceivedAction !== 'BACKORDER' && unreceivedSlices.length > 0) {
+    for (const sl of unreceivedSlices) {
+      await tx.inventoryPurchaseItem.update({
+        where: { id: sl.purchaseItemId },
+        data: {
+          shortClosedQuantity: { increment: sl.remainingQty },
+        },
+      });
+    }
+
+    if (unreceivedAction === 'SPLIT_TO_NEW_ORDER') {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const splitNum = `PUR-${todayStr.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const splitLineTotals = unreceivedSlices.map((sl) =>
+        computeValuationInr(sl.unitCost, sl.remainingQty)
+      );
+      const targetSplitStatus =
+        splitTargetStatus === 'DRAFT' ? PurchaseStatus.DRAFT : PurchaseStatus.CONFIRMED;
+      const now = new Date();
+
+      splitPurchaseRow = await tx.inventoryPurchase.create({
+        data: {
+          purchaseNumber: splitNum,
+          purchaseTitle: `Missing items from ${purchase.purchaseNumber}`,
+          supplierId: null,
+          purchaseDate: new Date(`${todayStr}T00:00:00.000Z`),
+          status: targetSplitStatus,
+          totalAmount: sumMoneyInr(splitLineTotals),
+          notes: `Split automatically for ${unreceivedSlices.length} undelivered item(s) from ${purchase.purchaseNumber}.`,
+          splitFromPurchaseId: purchase.id,
+          createdById: actor.id,
+          ...(targetSplitStatus === PurchaseStatus.CONFIRMED
+            ? { confirmedById: actor.id, confirmedAt: now }
+            : {}),
+          items: {
+            create: unreceivedSlices.map((sl, i) => ({
+              productId: sl.productId,
+              quantity: sl.remainingQty,
+              unitCost: sl.unitCost,
+              lineTotal: splitLineTotals[i],
+              notes: sl.notes,
+            })),
+          },
+        },
+        include: PURCHASE_INCLUDE,
+      });
+    }
+  }
+
   const anyReceived = refreshedItems.some(
     (it: any) => toMilliUnits(toNum(it.receivedQuantity ?? 0)) > 0
   );
+  const allClosedOrFulfilled =
+    unreceivedAction !== 'BACKORDER' ||
+    refreshedItems.every(
+      (it: any) =>
+        toMilliUnits(toNum(it.receivedQuantity ?? 0)) +
+          toMilliUnits(toNum(it.shortClosedQuantity ?? 0)) >=
+        toMilliUnits(toNum(it.quantity))
+    );
+
+  const nextPurchaseStatus = allClosedOrFulfilled
+    ? anyReceived
+      ? PurchaseStatus.RECEIVED
+      : PurchaseStatus.CANCELLED
+    : anyReceived
+      ? PurchaseStatus.PARTIALLY_RECEIVED
+      : purchase.status;
 
   await tx.inventoryPurchase.update({
     where: { id: purchase.id },
     data: {
-      status: allFulfilled
-        ? PurchaseStatus.RECEIVED
-        : anyReceived
-          ? PurchaseStatus.PARTIALLY_RECEIVED
-          : purchase.status,
-      receivedById: actor.id,
-      receivedAt: new Date(),
+      status: nextPurchaseStatus,
+      ...(anyReceived ? { receivedById: actor.id, receivedAt: new Date() } : {}),
+      ...(nextPurchaseStatus === PurchaseStatus.CANCELLED
+        ? { cancelledById: actor.id, cancelledAt: new Date() }
+        : {}),
     },
   });
+
+  return { splitPurchaseRow };
 }
 
 export async function listInventoryPurchases(actor: AuthenticatedRequestUser): Promise<PurchaseDto[]> {
@@ -892,6 +1011,8 @@ export async function receivePurchaseStock(params: {
   input: {
     idempotencyKey?: string;
     notes?: string;
+    unreceivedAction?: 'BACKORDER' | 'SPLIT_TO_NEW_ORDER' | 'CLOSE_SHORT';
+    splitTargetStatus?: 'DRAFT' | 'CONFIRMED';
     items: Array<{
       purchaseItemId: string;
       quantityReceived: number;
@@ -932,11 +1053,13 @@ export async function receivePurchaseStock(params: {
       throw new HttpError(409, 'All items in this purchase have already been received.', 'PURCHASE_ALREADY_PROCESSED');
     }
 
-    await applyPurchaseReceiptLinesInTx(tx, {
+    const { splitPurchaseRow } = await applyPurchaseReceiptLinesInTx(tx, {
       purchase: existing,
       actor,
       idempotencyKey: input.idempotencyKey,
       notes: input.notes,
+      unreceivedAction: input.unreceivedAction,
+      splitTargetStatus: input.splitTargetStatus,
       lines: input.items,
     });
 
@@ -957,12 +1080,18 @@ export async function receivePurchaseStock(params: {
       metadata: {
         purchaseNumber: refreshed.purchaseNumber,
         status: refreshed.status,
+        unreceivedAction: input.unreceivedAction ?? 'BACKORDER',
+        splitPurchaseNumber: splitPurchaseRow?.purchaseNumber ?? null,
         linesCount: input.items.length,
       },
       ipAddress: params.ipAddress,
     });
 
-    return mapPurchaseDto(refreshed, includeCosts);
+    const dto = mapPurchaseDto(refreshed, includeCosts);
+    if (splitPurchaseRow) {
+      dto.splitPurchase = mapPurchaseDto(splitPurchaseRow, includeCosts);
+    }
+    return dto;
   });
 }
 
@@ -993,7 +1122,11 @@ export async function confirmPurchaseReceipt(params: {
         purchaseItemId: it.id,
         quantityReceived: Math.max(
           0,
-          fromMilliUnits(toMilliUnits(toNum(it.quantity)) - toMilliUnits(toNum(it.receivedQuantity ?? 0)))
+          fromMilliUnits(
+            toMilliUnits(toNum(it.quantity)) -
+              toMilliUnits(toNum(it.receivedQuantity ?? 0)) -
+              toMilliUnits(toNum(it.shortClosedQuantity ?? 0))
+          )
         ),
         quantityRejected: 0,
       }))

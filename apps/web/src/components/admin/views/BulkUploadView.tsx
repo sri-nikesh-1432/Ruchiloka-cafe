@@ -14,6 +14,7 @@ import type { BulkUploadMode, BulkUploadRecordDto } from '@ruchiloka/shared';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
+import { emitInventoryChanged } from '@/lib/inventorySync';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { StockHealthBadge } from '@/components/admin/StockHealthBadge';
 
@@ -97,6 +98,7 @@ export function BulkUploadView() {
         title: `Stock updated cleanly for ${result.successfulRows} row(s).`,
         tone: 'accent',
       });
+      emitInventoryChanged('bulk-upload');
       await loadHistory();
     } catch (err) {
       pushToast({
@@ -278,14 +280,14 @@ export function BulkUploadView() {
           <div className="overflow-x-auto rounded-2xl border border-[#DECDB6]/75">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-[#F7F0DF]/90 border-b border-[#DECDB6] font-mono text-[10px] uppercase tracking-wider text-coffee-muted">
+                <tr className="bg-[#F7F0DF]/90 border-b border-[#DECDB6] text-xs font-semibold text-coffee-muted">
                   <th className="py-3 px-3">Row</th>
-                  <th className="py-3 px-3">Sheet Company &amp; Product</th>
-                  <th className="py-3 px-3">Match Status</th>
+                  <th className="py-3 px-3">Sheet company &amp; product</th>
+                  <th className="py-3 px-3">Match result</th>
                   <th className="py-3 px-3 text-right">Current</th>
                   <th className="py-3 px-3 text-right">Uploaded</th>
-                  <th className="py-3 px-3 text-right">After Save</th>
-                  <th className="py-3 px-3">Details / Action</th>
+                  <th className="py-3 px-3 text-right">After save</th>
+                  <th className="py-3 px-3">Details / action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DECDB6]/60 bg-white/75">
