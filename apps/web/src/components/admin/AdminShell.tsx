@@ -304,10 +304,10 @@ export function AdminShell({
     );
   };
 
-  const renderSidebarInner = () => (
-    <div className="flex h-full flex-col justify-between p-4 bg-[#FEFBF3]/82 backdrop-blur-2xl border-r border-[#DECDB6]/80">
+  const renderSidebarInner = (inDrawer = false) => (
+    <div className="flex h-full flex-col justify-between p-4 bg-[#FEFBF3]/95 backdrop-blur-2xl border-r border-[#DECDB6]/80">
       <div className="space-y-6 overflow-y-auto pr-1">
-        <div className="flex items-center justify-between px-1.5 pt-1">
+        <div className={`flex items-center justify-between px-1.5 pt-1 ${inDrawer ? 'pr-9' : ''}`}>
           <BrandLogo variant="light" layout="lockup" size="sm" href={isWaiterExperience ? '/admin/products' : '/admin/dashboard'} showSubtext={false} />
           <span className="rounded-full border border-cognac/30 bg-cognac/10 px-2.5 py-0.5 font-sans text-[11px] font-medium text-cognac">
             Staff
@@ -513,7 +513,7 @@ export function AdminShell({
                   >
                     <X className="h-4 w-4" />
                   </button>
-                  {renderSidebarInner()}
+                  {renderSidebarInner(true)}
                 </motion.div>
               </div>
             )}
@@ -523,8 +523,8 @@ export function AdminShell({
             <LotusMandalaWatermark className="pointer-events-none absolute right-6 top-6 h-56 w-56 text-coffee/[0.04]" />
 
             <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#DECDB6]/80 pb-5">
-                <div className="min-w-0">
+              <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between border-b border-[#DECDB6]/80 pb-5">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-dark-brown">
                     {title}
                   </h1>
@@ -534,7 +534,7 @@ export function AdminShell({
                     </p>
                   )}
                 </div>
-                {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
+                {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
               </div>
 
               {authorized ? (
