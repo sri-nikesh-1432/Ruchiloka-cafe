@@ -8,10 +8,22 @@
   --font-mono: 'JetBrains Mono';
   --color-cream: #fbf5e6;
   --color-ivory: #fefbf3;
+  --color-soft-ivory: #f8f4ec;
+  --color-soft-cream: #f1e8da;
   --color-beige: #f1e6d2;
   --color-beige-border: #decdb6;
+  --color-sand: #ded2c2;
+  --color-porcelain: #fffcf6;
   --color-cognac: #b46233;
+  --color-terracotta: #914b3d;
+  --color-copper: #b77957;
+  --color-brass: #b69a68;
+  --color-garden: #687a59;
+  --color-curtain: #632e32;
+  --color-curtain-deep: #3b171b;
   --color-coffee: #4b2e1e;
+  --color-espresso: #38251f;
+  --color-taupe: #89776a;
   --color-coffee-muted: #755746;
   --color-dark-brown: #24160e;
   --color-sky-blue: #6ea5c2;
@@ -63,6 +75,29 @@ body {
   background: var(--color-coffee-muted);
 }
 
+@keyframes pondRippleExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes brassGlowBreath {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
 @layer utilities {
   .editorial-container {
     @apply mx-auto w-full max-w-[1320px] px-5 sm:px-6 lg:px-8 xl:px-12;
@@ -82,6 +117,39 @@ body {
       radial-gradient(circle at 92% 12%, rgba(180, 98, 51, 0.08) 0%, transparent 42%),
       radial-gradient(circle at 50% 96%, rgba(222, 205, 182, 0.55) 0%, transparent 50%),
       #fbf5e6;
+  }
+
+  /* Restrained Apple-inspired translucent liquid glass with clean fallback */
+  .liquid-glass-nav {
+    background-color: rgba(251, 245, 230, 0.94);
+    border-bottom: 1px solid rgba(222, 205, 182, 0.78);
+    box-shadow:
+      0 10px 30px -16px rgba(36, 22, 14, 0.14),
+      inset 0 1px 0 rgba(255, 252, 246, 0.75);
+  }
+
+  @supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))) {
+    .liquid-glass-nav {
+      background-color: rgba(251, 245, 230, 0.8);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+    }
+  }
+
+  .liquid-glass-pill {
+    background-color: rgba(255, 252, 246, 0.9);
+    border: 1px solid rgba(222, 205, 182, 0.85);
+    box-shadow:
+      0 8px 24px -10px rgba(36, 22, 14, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  }
+
+  @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+    .liquid-glass-pill {
+      background-color: rgba(255, 252, 246, 0.76);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
   }
 
   .glass-panel {
@@ -106,5 +174,56 @@ body {
     -webkit-backdrop-filter: blur(24px);
     border: 1px solid rgba(203, 180, 151, 0.85);
     box-shadow: 0 32px 84px -20px rgba(20, 16, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+
+  /* Layered Burgundy-Brown Velvet Curtain Fabric Texture */
+  .velvet-curtain-surface-left {
+    background-color: #542226;
+    background-image:
+      linear-gradient(
+        180deg,
+        rgba(20, 8, 9, 0.56) 0%,
+        rgba(99, 46, 50, 0.06) 22%,
+        rgba(145, 75, 61, 0.14) 48%,
+        rgba(38, 14, 16, 0.62) 100%
+      ),
+      repeating-linear-gradient(
+        90deg,
+        #2b1013 0px,
+        #4e1f24 14px,
+        #76383d 34px,
+        #8a4549 48px,
+        #632e32 68px,
+        #361417 92px
+      );
+  }
+
+  .velvet-curtain-surface-right {
+    background-color: #542226;
+    background-image:
+      linear-gradient(
+        180deg,
+        rgba(20, 8, 9, 0.56) 0%,
+        rgba(99, 46, 50, 0.06) 22%,
+        rgba(145, 75, 61, 0.14) 48%,
+        rgba(38, 14, 16, 0.62) 100%
+      ),
+      repeating-linear-gradient(
+        270deg,
+        #2b1013 0px,
+        #4e1f24 14px,
+        #76383d 34px,
+        #8a4549 48px,
+        #632e32 68px,
+        #361417 92px
+      );
+  }
+
+  .pond-ripple-ring {
+    animation: pondRippleExpand 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .brass-breathe {
+    animation: brassGlowBreath 2.8s ease-in-out infinite;
   }
 }

@@ -6,6 +6,7 @@ import {
   EditorialReveal,
   PageTransitionWrapper,
   ParallaxFrame,
+  SilkPageReveal,
 } from '@/components/motion/MotionPrimitives';
 
 export const metadata: Metadata = {
@@ -18,7 +19,8 @@ export default function AboutPage() {
   return (
     <PageTransitionWrapper className="pt-32 pb-24">
       <section className="editorial-container">
-        <div className="grid gap-12 lg:grid-cols-12 items-center border-b border-beige-border pb-16">
+        <SilkPageReveal>
+          <div className="grid gap-12 lg:grid-cols-12 items-center border-b border-beige-border pb-16">
           <div className="lg:col-span-6 space-y-6">
             <span className="editorial-kicker">Our Story · Kukatpally</span>
             <h1 className="editorial-heading text-4xl sm:text-6xl font-semibold leading-tight">
@@ -58,7 +60,8 @@ export default function AboutPage() {
               </ParallaxFrame>
             </div>
           </div>
-        </div>
+          </div>
+        </SilkPageReveal>
 
         {/* Three Pillars */}
         <EditorialReveal className="py-20 grid gap-8 md:grid-cols-3">

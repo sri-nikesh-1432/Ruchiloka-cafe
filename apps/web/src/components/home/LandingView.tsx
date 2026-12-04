@@ -41,11 +41,14 @@ import {
   EDITORIAL_EASE,
   EditorialReveal,
   ImageMaskReveal,
+  PondRippleSurface,
+  PourScrollRibbon,
   SlideReveal,
   StaggerContainer,
   StaggerItem,
   TextReveal,
 } from '@/components/motion/MotionPrimitives';
+import { TheatreCurtainEntrance } from './TheatreCurtainEntrance';
 import {
   BotanicalLeafSprig,
   LotusMandalaWatermark,
@@ -303,7 +306,19 @@ export function LandingView() {
   }, []);
 
   return (
-    <div ref={landingRef}>
+    <div ref={landingRef} className="relative">
+      <TheatreCurtainEntrance />
+
+      {/* Gentle vertical copper-amber coffee-pour indicator along the left margin on wide screens */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none hidden 2xl:flex fixed left-5 top-36 bottom-16 z-10 flex-col items-center justify-between"
+      >
+        <span className="h-2 w-2 rounded-full border border-brass bg-ivory" />
+        <PourScrollRibbon targetRef={landingRef} className="my-2 flex-1" />
+        <span className="h-2 w-2 rounded-full bg-cognac/75" />
+      </div>
+
       {/* SECTION 2: PARCHMENT & PHOTOGRAPHY HERO (calm entrance + subtle scroll parallax) */}
       <section className="js-hero-section relative overflow-hidden bg-cream pt-[96px] sm:pt-[108px] pb-16 sm:pb-24">
         {/* Background ambient café photograph softly blended into parchment */}
@@ -352,8 +367,8 @@ export function LandingView() {
               <br />
               <span className="italic font-normal text-coffee">
                 <TextReveal immediate delay={0.2}>
-                  A Little More{' '}
-                </TextReveal>
+                  A Little More
+                </TextReveal>{' '}
                 <span className="relative inline-block">
                   <TextReveal immediate delay={0.3}>
                     Special.
@@ -461,16 +476,16 @@ export function LandingView() {
                 transition={{ duration: 0.9, delay: 0.26, ease: EDITORIAL_EASE }}
                 className="col-span-5 space-y-2.5 sm:space-y-3.5 min-w-0"
               >
-                <div className="flex items-center justify-center rounded-xl sm:rounded-2xl border border-beige-dark/70 bg-[#FFF6D5] p-2 sm:px-3 sm:py-2.5 shadow-card">
+                <div className="flex flex-col sm:flex-row items-center justify-center rounded-xl sm:rounded-2xl border border-beige-dark/70 bg-[#FFF6D5] px-2 py-2 sm:px-3 sm:py-2.5 shadow-card text-center sm:text-left">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/images/brand/ruchiloka-logo.png"
                     alt="Ruchiloka Café official medallion emblem"
-                    className="h-10 w-10 sm:h-12 sm:w-12 xl:h-14 xl:w-14 shrink-0 object-contain"
+                    className="h-9 w-9 sm:h-12 sm:w-12 xl:h-14 xl:w-14 shrink-0 object-contain"
                   />
-                  <div className="ml-2 sm:ml-2.5 leading-tight text-left min-w-0 overflow-hidden">
-                    <p className="font-serif text-xs sm:text-sm font-semibold text-dark-brown truncate">Ruchiloka</p>
-                    <p className="font-mono text-[8px] sm:text-[9px] uppercase tracking-wider text-coffee-muted truncate">
+                  <div className="mt-1 sm:mt-0 sm:ml-2.5 leading-tight min-w-0">
+                    <p className="font-serif text-xs sm:text-sm font-semibold text-dark-brown">Ruchiloka</p>
+                    <p className="font-mono text-[8px] sm:text-[9px] uppercase tracking-wide text-coffee-muted leading-tight">
                       Est. Kukatpally
                     </p>
                   </div>
@@ -742,21 +757,23 @@ export function LandingView() {
                       idx % 2 === 1 ? 'js-gallery-depth-even lg:mt-4' : ''
                     }`}
                   >
-                    <ImageMaskReveal delay={Math.min(idx * 0.06, 0.3)} roundedClass="rounded-[16px]">
-                      <div className="relative aspect-[4/3] overflow-hidden bg-beige">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={photo.imageUrl}
-                          alt={photo.altText}
-                          loading="lazy"
-                          className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
-                        <span className="absolute bottom-2.5 left-3 right-3 font-serif text-base font-medium text-white">
-                          {photo.title}
-                        </span>
-                      </div>
-                    </ImageMaskReveal>
+                    <PondRippleSurface className="rounded-[16px]">
+                      <ImageMaskReveal delay={Math.min(idx * 0.06, 0.3)} roundedClass="rounded-[16px]">
+                        <div className="relative aspect-[4/3] overflow-hidden bg-beige">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={photo.imageUrl}
+                            alt={photo.altText}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
+                          <span className="absolute bottom-2.5 left-3 right-3 font-serif text-base font-medium text-white">
+                            {photo.title}
+                          </span>
+                        </div>
+                      </ImageMaskReveal>
+                    </PondRippleSurface>
                   </button>
                 ))}
               </div>

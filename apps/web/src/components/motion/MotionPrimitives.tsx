@@ -14,10 +14,16 @@ import {
 export const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export const MOTION_TIMINGS = {
+  fast: 0.15,
+  hover: 0.19,
   micro: 0.2,
-  interactive: 0.26,
-  reveal: 0.65,
-  hero: 1.05,
+  dropdown: 0.22,
+  interactive: 0.24,
+  modal: 0.28,
+  page: 0.5,
+  reveal: 0.58,
+  hero: 1.0,
+  curtainOpen: 1.9,
 } as const;
 
 export const MOTION_VARIANTS: Record<string, Variants> = {
@@ -454,5 +460,133 @@ export function SubtleFloat({
     >
       {children}
     </motion.div>
+  );
+}
+
+/**
+ * PourScrollRibbon — Atmospheric thin amber coffee-pour vertical stream running
+ * along editorial homepage sections based on natural scroll progress (no scroll lock).
+ */
+export function PourScrollRibbon({
+  targetRef,
+  className = '',
+}: {
+  targetRef: React.RefObject<HTMLElement | null>;
+  className?: string;
+}) {
+  const prefersReduced = useReducedMotion();
+  const { scrollYProgress } = useScroll({
+    target: targetRef,
+    offset: ['start center', 'end center'],
+  });
+  const scaleY = useSpring(scrollYProgress, {
+    stiffness: 120,
+    damping: 26,
+    restDelta: 0.001,
+  });
+
+  if (prefersReduced) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`w-[1.5px] bg-gradient-to-b from-cognac/15 via-cognac/55 to-cognac/15 ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div aria-hidden="true" className={`relative w-[2px] overflow-hidden rounded-full bg-beige-border/45 ${className}`}>
+      <motion.div
+        style={{ scaleY }}
+        className="h-full w-full origin-top rounded-full bg-gradient-to-b from-brass via-cognac to-terracotta will-change-transform"
+      />
+    </div>
+  );
+}
+
+/**
+ * SilkPageReveal — Soft fabric-like veil unveil for brand storytelling pages (About),
+ * keeping typography crisp and accessible immediately without blocking pointer events.
+ */
+export function SilkPageReveal({
+  children,
+  className = '',
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const prefersReduced = useReducedMotion();
+
+  if (prefersReduced) {
+    return <div className={className}>{children}</div>;
+  }
+
+  return (
+    <div className={`relative overflow-hidden ${className}`}>
+      <motion.div
+        initial={{ opacity: 0.92, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.72, ease: EDITORIAL_EASE }}
+      >
+        {children}
+      </motion.div>
+      <motion.div
+        aria-hidden="true"
+        initial={{ x: '-10%', opacity: 0.52 }}
+        animate={{ x: '115%', opacity: 0 }}
+        transition={{ duration: 1.05, ease: EDITORIAL_EASE }}
+        className="pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-ivory/65 to-transparent"
+      />
+    </div>
+  );
+}
+
+/**
+ * PondRippleSurface — Emits one lightweight radial water-ripple from the user's
+ * click/tap coordinates without layout shift, continuous idle loops, or obscured text.
+ */
+export function PondRippleSurface({
+  children,
+  className = '',
+  rippleColor = 'rgba(182, 154, 104, 0.34)',
+}: {
+  children: React.ReactNode;
+  className?: string;
+  rippleColor?: string;
+}) {
+  const prefersReduced = useReducedMotion();
+  const [ripple, setRipple] = React.useState<{ id: number; x: number; y: number; size: number } | null>(null);
+
+  const triggerRipple = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (prefersReduced) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX > 0 ? e.clientX - rect.left : rect.width / 2;
+    const y = e.clientY > 0 ? e.clientY - rect.top : rect.height / 2;
+    const size = Math.max(rect.width, rect.height) * 1.45;
+    setRipple({ id: Date.now(), x, y, size });
+  };
+
+  return (
+    <div
+      onPointerDown={triggerRipple}
+      className={`relative overflow-hidden ${className}`}
+    >
+      {children}
+      {ripple && (
+        <span
+          key={ripple.id}
+          aria-hidden="true"
+          onAnimationEnd={() => setRipple((curr) => (curr?.id === ripple.id ? null : curr))}
+          className="pond-ripple-ring pointer-events-none absolute rounded-full"
+          style={{
+            left: ripple.x,
+            top: ripple.y,
+            width: ripple.size,
+            height: ripple.size,
+            background: `radial-gradient(circle, ${rippleColor} 0%, transparent 68%)`,
+          }}
+        />
+      )}
+    </div>
   );
 }

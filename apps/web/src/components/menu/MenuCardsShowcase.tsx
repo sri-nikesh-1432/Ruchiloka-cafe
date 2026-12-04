@@ -2,10 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  BookOpen,
   ChevronLeft,
   ChevronRight,
+  LayoutGrid,
   Maximize2,
   X,
   ZoomIn,
@@ -95,14 +97,19 @@ export function MenuCardsShowcase({
   defaultCategory = 'all',
   compactHeader = false,
 }: MenuCardsShowcaseProps) {
+  const prefersReduced = useReducedMotion();
   const [selectedFilter, setSelectedFilter] = useState<'all' | string>(
     defaultCategory === 'all' ? 'all' : defaultCategory
   );
+  const [viewMode, setViewMode] = useState<'grid' | 'book'>('grid');
+  const [bookIndex, setBookIndex] = useState(0);
+  const [bookDirection, setBookDirection] = useState<1 | -1>(1);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     setSelectedFilter(defaultCategory === 'all' ? 'all' : defaultCategory);
+    setBookIndex(0);
   }, [defaultCategory]);
 
   const visibleCards = useMemo(() => {
@@ -192,47 +199,214 @@ export function MenuCardsShowcase({
           </div>
         </div>
 
-        {/* Filter Pills */}
-        <div
-          role="tablist"
-          aria-label="Filter printed menu cards"
-          className="mt-8 flex flex-wrap gap-2"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedFilter === 'all'}
-            onClick={() => setSelectedFilter('all')}
-            className={`rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
-              selectedFilter === 'all'
-                ? 'bg-dark-brown text-cream shadow-sm'
-                : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-cognac'
-            }`}
+        {/* Filter Pills + Grid / Heritage Book-Flip Toggle */}
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            role="tablist"
+            aria-label="Filter printed menu cards"
+            className="flex flex-wrap gap-2"
           >
-            All 6 Menu Cards
-          </button>
-          {OFFICIAL_MENU_CARDS.map((card) => {
-            const active = selectedFilter === card.id;
-            return (
-              <button
-                key={card.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSelectedFilter(card.id)}
-                className={`rounded-full px-4 py-2 text-xs font-semibold tracking-wide transition-all ${
-                  active
-                    ? 'bg-cognac text-white shadow-sm'
-                    : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-cognac'
-                }`}
-              >
-                {card.title}
-              </button>
-            );
-          })}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedFilter === 'all'}
+              onClick={() => {
+                setSelectedFilter('all');
+                setBookIndex(0);
+              }}
+              className={`rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
+                selectedFilter === 'all'
+                  ? 'bg-dark-brown text-cream shadow-sm'
+                  : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-cognac'
+              }`}
+            >
+              All 6 Menu Cards
+            </button>
+            {OFFICIAL_MENU_CARDS.map((card) => {
+              const active = selectedFilter === card.id;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setSelectedFilter(card.id);
+                    setBookIndex(0);
+                  }}
+                  className={`rounded-full px-4 py-2 text-xs font-semibold tracking-wide transition-all ${
+                    active
+                      ? 'bg-cognac text-white shadow-sm'
+                      : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-cognac'
+                  }`}
+                >
+                  {card.title}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Choose printed menu presentation style"
+            className="liquid-glass-pill inline-flex self-start rounded-full p-1 gap-1 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-pressed={viewMode === 'grid'}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'grid'
+                  ? 'bg-dark-brown text-cream shadow-xs'
+                  : 'text-coffee hover:text-dark-brown'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>Grid View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('book');
+                setBookIndex(0);
+              }}
+              aria-pressed={viewMode === 'book'}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'book'
+                  ? 'bg-burgundy text-cream shadow-xs'
+                  : 'text-coffee hover:text-dark-brown'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Book View</span>
+            </button>
+          </div>
         </div>
 
-        {/* Neatly Cropped Menu Cards Grid */}
+        {/* Accessible Grid View OR Optional Interactive Menu Book-Flip View */}
+        {viewMode === 'book' ? (
+          (() => {
+            const safeIdx = Math.min(bookIndex, Math.max(0, visibleCards.length - 1));
+            const leftCard = visibleCards[safeIdx];
+            const rightCard = visibleCards.length > 1 && safeIdx + 1 < visibleCards.length ? visibleCards[safeIdx + 1] : null;
+            const canPrev = safeIdx > 0;
+            const canNext = visibleCards.length > 2 ? safeIdx + 2 < visibleCards.length : safeIdx + 1 < visibleCards.length;
+
+            const turnBook = (dir: 1 | -1) => {
+              const stepDesktop = visibleCards.length > 2 ? 2 : 1;
+              setBookDirection(dir);
+              setBookIndex((curr) => {
+                if (dir > 0) return Math.min(Math.max(0, visibleCards.length - 1), curr + stepDesktop);
+                return Math.max(0, curr - stepDesktop);
+              });
+            };
+
+            return (
+              <div
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' && canNext) turnBook(1);
+                  else if (e.key === 'ArrowLeft' && canPrev) turnBook(-1);
+                }}
+                aria-label="Ruchiloka printed menu book spread — use left or right arrow keys to turn pages"
+                className="mt-9 rounded-[30px] border-2 border-burgundy/40 bg-gradient-to-br from-[#3B171B] via-[#542226] to-[#3B171B] p-4 sm:p-6 lg:p-8 shadow-[0_28px_68px_-20px_rgba(20,8,9,0.5)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brass"
+              >
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 text-cream">
+                  <div className="flex items-center gap-2 text-xs">
+                    <BookOpen className="h-4 w-4 text-brass" />
+                    <span className="font-serif italic text-base text-ivory">
+                      Ruchiloka Heritage Ledger · {safeIdx + 1}
+                      {rightCard ? `–${safeIdx + 2}` : ''} of {visibleCards.length}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canPrev}
+                      onClick={() => turnBook(-1)}
+                      aria-label="Previous menu book page"
+                      className="inline-flex items-center gap-1 rounded-full border border-brass/50 bg-[#2A1012]/80 px-3.5 py-1.5 text-xs font-medium text-ivory transition-colors hover:border-brass disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Previous</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canNext}
+                      onClick={() => turnBook(1)}
+                      aria-label="Next menu book page"
+                      className="inline-flex items-center gap-1 rounded-full border border-brass/50 bg-[#2A1012]/80 px-3.5 py-1.5 text-xs font-medium text-ivory transition-colors hover:border-brass disabled:opacity-40"
+                    >
+                      <span>Turn Page</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative overflow-hidden rounded-[22px] border border-brass/35 bg-[#F8F4EC] p-3 sm:p-5 shadow-inner">
+                  {/* Central heritage spine crease on desktop 2-page spread */}
+                  {rightCard && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none hidden md:block absolute inset-y-4 left-1/2 -translate-x-1/2 w-6 bg-gradient-to-r from-transparent via-dark-brown/15 to-transparent z-10"
+                    />
+                  )}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={`${selectedFilter}-${safeIdx}`}
+                      initial={
+                        prefersReduced
+                          ? { opacity: 0.9 }
+                          : { opacity: 0, rotateY: bookDirection * 7, x: bookDirection * 24 }
+                      }
+                      animate={{ opacity: 1, rotateY: 0, x: 0 }}
+                      exit={
+                        prefersReduced
+                          ? { opacity: 0 }
+                          : { opacity: 0, rotateY: bookDirection * -7, x: bookDirection * -24 }
+                      }
+                      transition={{ duration: 0.36, ease: EDITORIAL_EASE }}
+                      className={`grid gap-5 ${rightCard ? 'md:grid-cols-2' : 'max-w-md mx-auto grid-cols-1'}`}
+                    >
+                      {[leftCard, rightCard].filter((c): c is OfficialMenuCard => Boolean(c)).map((card, offset) => (
+                        <div key={card.id} className="flex flex-col rounded-2xl border border-sand bg-ivory p-3 shadow-sm">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLightboxIndex(safeIdx + offset);
+                              setZoomed(false);
+                            }}
+                            aria-label={`Open ${card.title} menu page fullscreen`}
+                            className="group relative aspect-[860/1230] w-full overflow-hidden rounded-xl border border-beige-border/70 bg-[#FEF6EB]"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={card.image}
+                              alt={`${card.title} printed menu spread`}
+                              className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-[1.02]"
+                            />
+                            <span className="liquid-glass-pill absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-dark-brown">
+                              <Maximize2 className="h-3 w-3 text-cognac" />
+                              Zoom Page
+                            </span>
+                          </button>
+                          <div className="pt-3 px-1 flex items-center justify-between gap-2">
+                            <span className="font-serif text-lg font-semibold text-dark-brown">
+                              {card.title}
+                            </span>
+                            <span className="rounded-full bg-beige px-2.5 py-0.5 font-mono text-[10px] text-coffee">
+                              {card.timing.replace(' IST', '')}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </div>
+            );
+          })()
+        ) : (
         <motion.div
           layout
           className={`mt-9 grid gap-7 ${
@@ -301,6 +475,7 @@ export function MenuCardsShowcase({
             ))}
           </AnimatePresence>
         </motion.div>
+        )}
       </div>
 
       {/* High-Resolution Reader Lightbox */}

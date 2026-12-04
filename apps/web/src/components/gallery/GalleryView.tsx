@@ -23,7 +23,9 @@ import { api } from '@/lib/api/endpoints';
 import {
   BorderDrawReveal,
   EditorialReveal,
+  ImageMaskReveal,
   PageTransitionWrapper,
+  PondRippleSurface,
   TextReveal,
 } from '@/components/motion/MotionPrimitives';
 
@@ -186,65 +188,75 @@ export function GalleryView() {
             </h2>
           </div>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {photos.map((photo) => {
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:pb-6">
+            {photos.map((photo, idx) => {
               const isBroken = Boolean(failedImages[photo.id]);
               return (
-                <article
+                <EditorialReveal
                   key={photo.id}
-                  className="group flex flex-col overflow-hidden rounded-3xl border border-beige-border bg-ivory shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-cognac/60 hover:shadow-editorial"
+                  delay={Math.min((idx % 3) * 0.08, 0.24)}
+                  yOffset={22}
+                  className={idx % 3 === 1 ? 'lg:translate-y-4' : idx % 3 === 2 ? 'lg:translate-y-2' : ''}
                 >
-                  <button
-                    type="button"
-                    onClick={() => openLightbox(photo.id)}
-                    className="relative aspect-[4/3] w-full overflow-hidden bg-beige/40 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cognac"
-                    aria-label={`View full photograph: ${photo.title}`}
+                  <article
+                    className="group flex h-full flex-col overflow-hidden rounded-3xl border border-beige-border bg-ivory shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-cognac/60 hover:shadow-editorial"
                   >
-                    {!isBroken ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={photo.imageUrl}
-                        alt={photo.altText}
-                        loading="lazy"
-                        onError={() =>
-                          setFailedImages((prev) => ({ ...prev, [photo.id]: true }))
-                        }
-                        className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs text-coffee-muted">
-                        Photograph preview unavailable
+                    <button
+                      type="button"
+                      onClick={() => openLightbox(photo.id)}
+                      className="relative aspect-[4/3] w-full overflow-hidden bg-beige/40 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cognac"
+                      aria-label={`View full photograph: ${photo.title}`}
+                    >
+                      <PondRippleSurface className="h-full w-full">
+                        {!isBroken ? (
+                          <ImageMaskReveal delay={Math.min((idx % 3) * 0.05, 0.15)} roundedClass="rounded-none" className="h-full w-full">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={photo.imageUrl}
+                              alt={photo.altText}
+                              loading="lazy"
+                              onError={() =>
+                                setFailedImages((prev) => ({ ...prev, [photo.id]: true }))
+                              }
+                              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                            />
+                          </ImageMaskReveal>
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs text-coffee-muted">
+                            Photograph preview unavailable
+                          </div>
+                        )}
+                      </PondRippleSurface>
+                      <span className="liquid-glass-pill absolute bottom-3 right-3 rounded-full px-2.5 py-2 text-dark-brown opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+
+                    <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
+                      <div className="space-y-1.5">
+                        <h3 className="font-serif text-xl font-semibold text-dark-brown">
+                          {photo.title}
+                        </h3>
+                        <p className="text-xs leading-relaxed text-coffee-muted line-clamp-2">
+                          {photo.caption}
+                        </p>
                       </div>
-                    )}
-                    <span className="absolute bottom-3 right-3 rounded-full bg-dark-brown/80 p-2 text-cream opacity-0 backdrop-blur-sm transition-opacity duration-300 group-hover:opacity-100">
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </span>
-                  </button>
 
-                  <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
-                    <div className="space-y-1.5">
-                      <h3 className="font-serif text-xl font-semibold text-dark-brown">
-                        {photo.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-coffee-muted line-clamp-2">
-                        {photo.caption}
-                      </p>
+                      <div className="flex items-center justify-between border-t border-beige-border/70 pt-3 text-[11px] text-coffee-muted">
+                        <span className="truncate pr-2">{photo.attribution}</span>
+                        <a
+                          href={photo.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-cognac hover:text-dark-brown"
+                        >
+                          Source
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
                     </div>
-
-                    <div className="flex items-center justify-between border-t border-beige-border/70 pt-3 text-[11px] text-coffee-muted">
-                      <span className="truncate pr-2">{photo.attribution}</span>
-                      <a
-                        href={photo.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 font-semibold text-cognac hover:text-dark-brown"
-                      >
-                        Source
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  </div>
-                </article>
+                  </article>
+                </EditorialReveal>
               );
             })}
           </div>

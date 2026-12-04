@@ -2,10 +2,12 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Clock, ExternalLink, Mail, MapPin, Phone } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { ArrowUpRight, Clock, ExternalLink, Mail, MapPin, Phone, Sparkles } from 'lucide-react';
 import { BUSINESS_INFO, VERIFIED_LINKS } from '@ruchiloka/shared';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { ToranBorderStrip } from '@/components/brand/TraditionalOrnaments';
+import { triggerCurtainReplay } from '@/components/home/TheatreCurtainEntrance';
 import { useApp } from '@/context/AppContext';
 import {
   BorderDrawReveal,
@@ -14,6 +16,7 @@ import {
 } from '@/components/motion/MotionPrimitives';
 
 export function Footer() {
+  const pathname = usePathname();
   const { publicSettings } = useApp();
 
   const currentYear = new Date().getFullYear();
@@ -265,7 +268,19 @@ export function Footer() {
         </StaggerContainer>
 
         <div className="mt-14 flex flex-col items-start justify-between gap-4 border-t border-white/10 pt-7 text-xs text-beige/65 sm:flex-row sm:items-center">
-          <p>© {currentYear} Ruchiloka Café. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p>© {currentYear} Ruchiloka Café. All rights reserved.</p>
+            {pathname === '/' && (
+              <button
+                type="button"
+                onClick={triggerCurtainReplay}
+                className="inline-flex items-center gap-1.5 rounded-full border border-brass/35 bg-white/5 px-3 py-1 text-[11px] font-medium text-[#E4C998] transition-colors hover:border-brass hover:bg-white/10"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Replay Velvet Entrance</span>
+              </button>
+            )}
+          </div>
           <p className="font-serif italic text-sm text-beige/85">
             Visit. Dine. Repeat. · {BUSINESS_INFO.email}
           </p>
