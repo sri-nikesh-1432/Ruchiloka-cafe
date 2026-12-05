@@ -272,11 +272,11 @@ export function TimingsView({ initialWindows = DEFAULT_OPERATING_WINDOWS }: Timi
                 </Link>
 
                 <Link
-                  href="/reserve"
+                  href="/contact"
                   className="inline-flex items-center gap-2 rounded-full border border-dark-brown/30 bg-ivory px-6 py-3 text-sm font-semibold text-dark-brown hover:border-cognac hover:text-cognac transition-all"
                 >
                   <Calendar className="h-4 w-4 text-cognac" />
-                  <span>Reserve a Table</span>
+                  <span>Call to Reserve</span>
                 </Link>
 
                 <button
@@ -612,10 +612,10 @@ export function TimingsView({ initialWindows = DEFAULT_OPERATING_WINDOWS }: Timi
 
                 <div className="pt-2 border-t border-beige-border flex flex-wrap gap-3">
                   <Link
-                    href="/reserve"
+                    href="/contact"
                     className="inline-flex items-center gap-2 rounded-xl bg-dark-brown px-5 py-2.5 text-xs font-semibold text-beige hover:bg-cognac transition-colors"
                   >
-                    <span>Reserve a Table Online</span>
+                    <span>Enquire About a Table</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
 

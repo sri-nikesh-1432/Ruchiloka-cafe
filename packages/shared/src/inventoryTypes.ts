@@ -240,6 +240,57 @@ export interface StockAlertDto {
   createdAt: string;
 }
 
+export type InventoryImportFieldKey =
+  | 'name'
+  | 'sku'
+  | 'barcode'
+  | 'companyName'
+  | 'brandName'
+  | 'category'
+  | 'subcategory'
+  | 'quantity'
+  | 'unit'
+  | 'purchasePrice'
+  | 'sellingPrice'
+  | 'minimumStock'
+  | 'restockTarget'
+  | 'supplier'
+  | 'batch'
+  | 'expiryDate'
+  | 'description'
+  | 'ignore';
+
+export type InventoryImportConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
+
+export interface ImportColumnSuggestionDto {
+  columnIndex: number;
+  header: string;
+  field: InventoryImportFieldKey;
+  confidence: InventoryImportConfidence;
+  reason: string;
+}
+
+export interface ImportSheetPreviewDto {
+  name: string;
+  rowCount: number;
+  columnCount: number;
+  headerRowIndex: number;
+  headers: string[];
+  sampleRows: string[][];
+  /** First rows of the sheet so the administrator can pick a different header row. */
+  previewRows: string[][];
+  suggestions: ImportColumnSuggestionDto[];
+}
+
+export interface WorkbookAnalysisDto {
+  fileName: string;
+  format: 'xlsx' | 'csv';
+  sheets: ImportSheetPreviewDto[];
+  warnings: string[];
+}
+
+export type InventoryImportDuplicateStrategy = 'REVIEW' | 'COMBINE' | 'FIRST' | 'LAST';
+
 export interface BulkUploadCandidateDto {
   productId: string;
   productNumber: number;
@@ -272,6 +323,8 @@ export interface BulkUploadRowPreviewDto {
   validationError: string | null;
   applied: boolean;
   rawRow: Record<string, unknown>;
+  proposedFieldChanges?: Array<{ field: string; from: string | null; to: string }>;
+  duplicateOfRow?: number | null;
 }
 
 export interface BulkUploadRecordDto {

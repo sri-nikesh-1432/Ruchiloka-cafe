@@ -7,3 +7,6 @@ export * from './rbac';
 export * from './inventory';
 export * from './inventorySchemas';
 export * from './inventoryTypes';
+export * from './cmsTypes';
+export * from './cmsSchemas';
+export * from './cmsDefaults';

@@ -40,10 +40,10 @@ export default function AboutPage() {
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                href="/reserve"
+                href="/contact"
                 className="inline-flex items-center gap-2 rounded-full border border-beige-border bg-ivory px-7 py-3.5 text-xs font-semibold uppercase tracking-wider text-dark-brown hover:border-cognac transition-colors"
               >
-                Book a Table
+Call to Reserve
               </Link>
             </div>
           </div>

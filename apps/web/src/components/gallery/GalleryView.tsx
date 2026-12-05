@@ -286,7 +286,7 @@ export function GalleryView() {
           <div className="space-y-1.5">
             <span className="editorial-kicker">Experience It Live</span>
             <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-dark-brown">
-              Read Guest Stories or Reserve an Evening Table
+              Read Guest Stories from Our Courtyard
             </h2>
             <p className="text-sm text-coffee-muted">
               Plot No. 174, Road No. 25, Vivekananda Nagar, Kukatpally · 6:30 AM – 11:00 PM IST
@@ -300,10 +300,10 @@ export function GalleryView() {
               Read Customer Reviews
             </Link>
             <Link
-              href="/reserve"
+              href="/contact"
               className="rounded-full bg-dark-brown px-6 py-3 text-xs font-semibold uppercase tracking-wider text-cream hover:bg-cognac transition-colors"
             >
-              Reserve a Table
+              Plan Your Visit
             </Link>
           </div>
         </EditorialReveal>

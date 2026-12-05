@@ -108,18 +108,18 @@ export async function priceCartSelectionsFromDb(
     }
 
     const addonsSum = resolvedAddons.reduce((sum, a) => sum + a.priceInr, 0);
-    const unitTotal = Math.max(0, dbItem.priceInr + variantDeltaInr + addonsSum);
+    const unitTotal = Math.max(0, Number(dbItem.priceInr) + variantDeltaInr + addonsSum);
     const lineTotalInr = unitTotal * sel.quantity;
 
     lines.push({
       id: sel.id ?? sel.menuItemId,
       menuItemId: dbItem.id,
       name: dbItem.name,
-      imageUrl: dbItem.imageUrl,
+      imageUrl: dbItem.imageUrl ?? '/images/placeholder.webp',
       categorySlug: dbItem.category.slug as MenuCategorySlug,
       isAvailable: dbItem.isAvailable,
       isVegetarian: dbItem.isVegetarian,
-      unitBasePriceInr: dbItem.priceInr,
+      unitBasePriceInr: Number(dbItem.priceInr),
       variantId,
       variantName,
       variantDeltaInr,

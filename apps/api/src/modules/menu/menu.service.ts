@@ -8,8 +8,8 @@ export function mapMenuItemToDto(item: {
   name: string;
   slug: string;
   description: string;
-  priceInr: number;
-  imageUrl: string;
+  priceInr: number | { toString(): string };
+  imageUrl: string | null;
   isVegetarian: boolean;
   isAvailable: boolean;
   isFeatured: boolean;
@@ -27,7 +27,7 @@ export function mapMenuItemToDto(item: {
     name: item.name,
     slug: item.slug,
     description: item.description,
-    priceInr: item.priceInr,
+    priceInr: Number(item.priceInr),
     imageUrl: item.imageUrl,
     isVegetarian: item.isVegetarian,
     isAvailable: item.isAvailable,

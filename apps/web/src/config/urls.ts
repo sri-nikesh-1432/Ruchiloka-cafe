@@ -131,7 +131,7 @@ export function buildGoogleOAuthStartUrl(redirectAfterLogin?: string): string {
   return url.toString();
 }
 
-export function validateSafeInternalRedirect(target: string | null | undefined, fallback = '/profile'): string {
+export function validateSafeInternalRedirect(target: string | null | undefined, fallback = '/'): string {
   if (!target) return fallback;
   if (target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')) {
     return target;

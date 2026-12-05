@@ -9,6 +9,8 @@ import type {
   GalleryPhotoDto,
   InventoryBatchDto,
   InventoryCategoryDto,
+  InventoryImportDuplicateStrategy,
+  InventoryImportFieldKey,
   InventoryOverviewDto,
   InventoryProductDto,
   InventorySettingsDto,
@@ -36,6 +38,7 @@ import type {
   StockMovementDto,
   SupplierDto,
   WebsiteReviewDto,
+  WorkbookAnalysisDto,
 } from '@ruchiloka/shared';
 import { buildApiV1Url } from '@/config/urls';
 import { apiFetch } from './client';
@@ -609,21 +612,45 @@ export const api = {
 
     listUploads: () => apiFetch<BulkUploadRecordDto[]>('/admin/inventory/uploads'),
 
+    inspectBulkUpload: (file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      return apiFetch<WorkbookAnalysisDto>('/admin/inventory/uploads/inspect', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+
     previewBulkUpload: (
       file: File,
       uploadMode: BulkUploadMode,
-      columnMapping?: Record<string, string>
+      options: {
+        columnMapping?: Partial<Record<InventoryImportFieldKey, string>>;
+        sheetName?: string;
+        headerRowIndex?: number;
+        duplicateStrategy?: InventoryImportDuplicateStrategy;
+      } = {}
     ) => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('uploadMode', uploadMode);
-      if (columnMapping) {
-        formData.append('columnMapping', JSON.stringify(columnMapping));
+      if (options.columnMapping) {
+        formData.append('columnMapping', JSON.stringify(options.columnMapping));
+      }
+      if (options.sheetName) formData.append('sheetName', options.sheetName);
+      if (options.headerRowIndex) formData.append('headerRowIndex', String(options.headerRowIndex));
+      if (options.duplicateStrategy) {
+        formData.append('duplicateStrategy', options.duplicateStrategy);
       }
       return apiFetch<{
         upload: BulkUploadRecordDto;
         detectedHeaders: string[];
         duplicateWarning: string | null;
+        warnings: string[];
+        analysis: WorkbookAnalysisDto;
+        mapping: Partial<Record<InventoryImportFieldKey, string>>;
+        sheetName: string;
+        headerRowIndex: number;
       }>('/admin/inventory/uploads/preview', { method: 'POST', body: formData });
     },
 

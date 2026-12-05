@@ -411,11 +411,11 @@ export function LandingView() {
               </Link>
 
               <Link
-                href="/reserve"
+                href="/contact"
                 className="inline-flex items-center gap-2 rounded-full border border-beige-dark bg-ivory px-6 py-3.5 text-xs font-semibold uppercase tracking-[0.16em] text-dark-brown shadow-card transition-all hover:border-cognac hover:text-cognac active:scale-[0.98]"
               >
                 <CalendarCheck className="h-4 w-4 text-cognac" />
-                <span>Reserve a Table</span>
+                <span>Call to Reserve</span>
               </Link>
 
               <a
@@ -851,8 +851,8 @@ export function LandingView() {
                       Find Your Table
                     </h2>
                     <p className="text-xs leading-relaxed text-coffee">
-                      Reserve a cosy corner for morning tiffins, coffee catch-ups, or evening dinners
-                      with instant IST slot booking.
+                      Call us to hold a cosy corner for morning tiffins, coffee catch-ups, or evening
+                      dinners.
                     </p>
                     <div className="pt-1">
                       <motion.div
@@ -861,10 +861,10 @@ export function LandingView() {
                         className="inline-block"
                       >
                         <Link
-                          href="/reserve"
+                          href="/contact"
                           className="inline-flex items-center gap-2 rounded-full bg-dark-brown px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-cream transition-colors hover:bg-cognac"
                         >
-                          <span>Reserve Now</span>
+                          <span>Call to Reserve</span>
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Link>
                       </motion.div>

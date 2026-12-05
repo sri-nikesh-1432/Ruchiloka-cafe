@@ -227,6 +227,64 @@ describe('Excel/CSV Bulk Stock Uploads & Supplier Purchase Goods Receipts', () =
     expect(row.deltaQuantity).toBe(5);
   });
 
+  it('combines repeated rows once in addition mode and leaves replacement duplicates for review', async () => {
+    prismaMock.client.inventoryUpload.findFirst.mockResolvedValue(null);
+    prismaMock.client.inventoryProduct.findMany.mockResolvedValue([SITAFAL_PRODUCT]);
+    prismaMock.client.inventoryUpload.create.mockImplementation(async ({ data }: { data: Record<string, unknown> & { rows: { create: Array<Record<string, unknown>> } } }) => ({
+      id: 'upload-combine',
+      uploadCode: data.uploadCode,
+      fileName: data.fileName,
+      uploadMode: data.uploadMode,
+      status: data.status,
+      totalRows: data.totalRows,
+      matchedRows: data.matchedRows,
+      unmatchedRows: data.unmatchedRows,
+      successfulRows: 0,
+      failedRows: data.failedRows,
+      stockIncreasesCount: 0,
+      stockDecreasesCount: 0,
+      uploadedBy: { email: OWNER_ACTOR.email },
+      createdAt: new Date(),
+      rows: data.rows.create.map((r, i) => ({
+        id: `row-${i + 1}`,
+        ...r,
+        applied: false,
+        matchedProduct: r.matchedProductId ? SITAFAL_PRODUCT : null,
+      })),
+    }));
+
+    const csvContent = ['SKU,Quantity', 'RLK-DES-001,4', 'RLK-DES-001,6'].join('\n');
+    const file = {
+      originalname: 'received.csv',
+      buffer: Buffer.from(csvContent, 'utf8'),
+      size: csvContent.length,
+    } as Express.Multer.File;
+
+    const combined = await previewBulkInventoryUpload({
+      actor: OWNER_ACTOR,
+      uploadMode: BulkUploadMode.ADDITION,
+      duplicateStrategy: 'COMBINE',
+      file,
+    });
+
+    expect(combined.upload.totalRows).toBe(2);
+    expect(combined.upload.rows![0].uploadedQuantity).toBe(10);
+    expect(combined.upload.rows![0].proposedQuantity).toBe(20);
+    expect(combined.upload.rows![1].matchStatus).toBe('DUPLICATE_SKU');
+    expect(combined.upload.duplicateSkuRows).toBe(1);
+
+    const replacement = await previewBulkInventoryUpload({
+      actor: OWNER_ACTOR,
+      uploadMode: BulkUploadMode.REPLACEMENT,
+      duplicateStrategy: 'COMBINE',
+      file,
+    });
+
+    expect(replacement.upload.rows![0].uploadedQuantity).toBe(4);
+    expect(replacement.upload.rows![1].matchStatus).toBe('DUPLICATE_SKU');
+    expect(replacement.warnings.join(' ')).toContain('cannot be combined in replacement mode');
+  });
+
   it('keeps DRAFT purchases from mutating inventory stock while updating on receipt confirmation', async () => {
     const app = createApp();
     const rawToken = 'mgr-purchase-token';

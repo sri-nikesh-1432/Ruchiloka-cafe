@@ -139,11 +139,6 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/reserve" className="hover:text-white transition-colors">
-                  Reserve a Table
-                </Link>
-              </li>
-              <li>
                 <Link href="/contact" className="hover:text-white transition-colors">
                   Contact Us
                 </Link>
@@ -207,50 +202,38 @@ export function Footer() {
 
           {/* Delivery Partners & Legal */}
           <StaggerItem className="lg:col-span-2 space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.22em] text-cognac-light">
-              Order Online
-            </h3>
-            <div className="flex flex-col gap-2.5">
-              {publicSettings.swiggyListingUrl ? (
-                <a
-                  href={publicSettings.swiggyListingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-cognac hover:bg-cognac/20"
-                >
-                  <span>Swiggy</span>
-                  <ExternalLink className="h-3.5 w-3.5 text-cognac-light" />
-                </a>
-              ) : (
-                <Link
-                  href="/order"
-                  className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-beige/85 transition-colors hover:border-cognac"
-                >
-                  <span>Order via Swiggy</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-cognac-light" />
-                </Link>
-              )}
+            {(publicSettings.swiggyListingUrl || publicSettings.zomatoListingUrl) && (
+              <>
+                <h3 className="text-xs font-semibold uppercase tracking-[0.22em] text-cognac-light">
+                  Order Online
+                </h3>
+                <div className="flex flex-col gap-2.5">
+                  {publicSettings.swiggyListingUrl && (
+                    <a
+                      href={publicSettings.swiggyListingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-cognac hover:bg-cognac/20"
+                    >
+                      <span>Swiggy</span>
+                      <ExternalLink className="h-3.5 w-3.5 text-cognac-light" />
+                    </a>
+                  )}
 
-              {publicSettings.zomatoListingUrl ? (
-                <a
-                  href={publicSettings.zomatoListingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-cognac hover:bg-cognac/20"
-                >
-                  <span>Zomato</span>
-                  <ExternalLink className="h-3.5 w-3.5 text-cognac-light" />
-                </a>
-              ) : (
-                <Link
-                  href="/order"
-                  className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-beige/85 transition-colors hover:border-cognac"
-                >
-                  <span>Order via Zomato</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-cognac-light" />
-                </Link>
-              )}
-            </div>
+                  {publicSettings.zomatoListingUrl && (
+                    <a
+                      href={publicSettings.zomatoListingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-cognac hover:bg-cognac/20"
+                    >
+                      <span>Zomato</span>
+                      <ExternalLink className="h-3.5 w-3.5 text-cognac-light" />
+                    </a>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="pt-4 space-y-2 text-xs text-beige/70">
               <div>

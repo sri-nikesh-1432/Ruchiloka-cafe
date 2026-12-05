@@ -108,7 +108,6 @@ export function createApp() {
   });
 
   app.use('/api', generalLimiter);
-  app.use('/api/v1/auth/login', sensitiveLimiter);
   app.use('/api/v1/admin/auth/login', sensitiveLimiter);
   app.use('/api/v1/admin/auth/bootstrap-owner', sensitiveLimiter);
   app.use('/api/v1/admin/auth/forgot-password', sensitiveLimiter);

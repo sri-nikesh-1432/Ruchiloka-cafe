@@ -18,6 +18,9 @@ import {
   type BulkUploadCandidateDto,
   type BulkUploadRecordDto,
   type BulkUploadRowPreviewDto,
+  type InventoryImportDuplicateStrategy,
+  type InventoryImportFieldKey,
+  type WorkbookAnalysisDto,
 } from '@ruchiloka/shared';
 import { sha256Hex } from '../../lib/crypto';
 import { HttpError } from '../../lib/errors';
@@ -25,8 +28,16 @@ import { runWithRbacContext } from '../../lib/rlsContext';
 import type { AuthenticatedRequestUser } from '../../middleware/auth';
 import { recordAuditLog } from '../audit/audit.service';
 import { syncAlertsForProduct, toNum } from './inventory.helpers';
+import {
+  MAX_IMPORT_ROWS,
+  analyzeWorkbook,
+  parseLooseDate,
+  parseLooseNumber,
+  prepareImport,
+  type PreparedImport,
+} from './inventory.importer';
 
-const MAX_BULK_ROWS = 2500;
+const MAX_BULK_ROWS = MAX_IMPORT_ROWS;
 
 async function getExcelJS() {
   const mod = await import('exceljs');
@@ -124,192 +135,12 @@ export async function generateBulkTemplateBuffer(format: 'xlsx' | 'csv'): Promis
   };
 }
 
-function normalizeHeader(h: string): string {
-  return h.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-function extractCellText(val: ExcelJS.CellValue): string {
-  if (val === null || val === undefined) return '';
-  if (val instanceof Date) {
-    return val.toISOString().slice(0, 10);
-  }
-  if (typeof val === 'object') {
-    if ('result' in val && val.result !== undefined) return String(val.result).trim();
-    if ('text' in val && typeof val.text === 'string') return val.text.trim();
-    if ('richText' in val && Array.isArray(val.richText)) {
-      return val.richText.map((r) => r.text).join('').trim();
-    }
-  }
-  return String(val).trim();
-}
-
-function parseCsvLines(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  const clean = text.replace(/^\uFEFF/, '');
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    const next = clean[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        current += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(current.trim());
-      current = '';
-    } else if (ch === '\r' && next === '\n') {
-      row.push(current.trim());
-      rows.push(row);
-      row = [];
-      current = '';
-      i++;
-    } else if (ch === '\n' || ch === '\r') {
-      row.push(current.trim());
-      rows.push(row);
-      row = [];
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  if (current.length > 0 || row.length > 0) {
-    row.push(current.trim());
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((cell) => cell !== ''));
-}
-
-async function parseSpreadsheetBuffer(
-  fileName: string,
-  buffer: Buffer
-): Promise<{ headers: string[]; records: Array<Record<string, string>> }> {
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-  if (ext === 'xls') {
-    throw new HttpError(
-      400,
-      'Legacy binary .xls format is rejected for security. Please save your sheet as .xlsx or .csv and re-upload.',
-      'UNSUPPORTED_XLS_BINARY'
-    );
-  }
-  if (!['xlsx', 'csv'].includes(ext)) {
-    throw new HttpError(
-      400,
-      'Only .xlsx Excel workbooks and .csv spreadsheets are supported.',
-      'INVALID_BULK_FILE_TYPE'
-    );
-  }
-
-  let headers: string[] = [];
-  const records: Array<Record<string, string>> = [];
-
-  if (ext === 'csv') {
-    const matrix = parseCsvLines(buffer.toString('utf8'));
-    if (matrix.length < 2) {
-      throw new HttpError(400, 'CSV file must contain a header row and at least one data row.', 'EMPTY_SHEET');
-    }
-    headers = matrix[0];
-    for (let r = 1; r < matrix.length; r++) {
-      const obj: Record<string, string> = {};
-      headers.forEach((h, idx) => {
-        if (h) obj[h] = matrix[r][idx] ?? '';
-      });
-      if (Object.values(obj).some((v) => v !== '')) {
-        records.push(obj);
-      }
-    }
-  } else {
-    const Excel = await getExcelJS();
-    const workbook = new Excel.Workbook();
-    try {
-      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-    } catch {
-      throw new HttpError(
-        400,
-        'Unable to read Excel file. The .xlsx file may be corrupted or password-protected.',
-        'MALFORMED_EXCEL_FILE'
-      );
-    }
-
-    const sheet = workbook.worksheets[0];
-    if (!sheet || sheet.rowCount < 2) {
-      throw new HttpError(400, 'Excel sheet must contain a header row and at least one data row.', 'EMPTY_SHEET');
-    }
-
-    const headerRow = sheet.getRow(1);
-    const colCount = Math.max(headerRow.cellCount, sheet.columnCount);
-    const colIndices: number[] = [];
-
-    for (let c = 1; c <= colCount; c++) {
-      const text = extractCellText(headerRow.getCell(c).value);
-      if (text) {
-        headers.push(text);
-        colIndices.push(c);
-      }
-    }
-
-    if (headers.length === 0) {
-      throw new HttpError(400, 'No valid column headers detected in row 1.', 'MISSING_HEADERS');
-    }
-
-    for (let r = 2; r <= sheet.rowCount; r++) {
-      const row = sheet.getRow(r);
-      const obj: Record<string, string> = {};
-      let nonEmpty = false;
-      headers.forEach((h, idx) => {
-        const val = extractCellText(row.getCell(colIndices[idx]).value);
-        obj[h] = val;
-        if (val !== '') nonEmpty = true;
-      });
-      if (nonEmpty) {
-        records.push(obj);
-      }
-    }
-  }
-
-  if (records.length === 0) {
-    throw new HttpError(400, 'Uploaded spreadsheet contains zero data rows.', 'EMPTY_SHEET');
-  }
-  if (records.length > MAX_BULK_ROWS) {
-    throw new HttpError(
-      400,
-      `Upload exceeds maximum limit of ${MAX_BULK_ROWS} rows per batch.`,
-      'TOO_MANY_ROWS'
-    );
-  }
-
-  return { headers, records };
-}
-
-function findColumnHeader(
-  headers: string[],
-  customMap: Record<string, string> | undefined,
-  canonicalKey: string,
-  aliases: string[]
-): string | null {
-  if (customMap && customMap[canonicalKey] && headers.includes(customMap[canonicalKey])) {
-    return customMap[canonicalKey];
-  }
-  const normalizedHeaders = new Map(headers.map((h) => [normalizeHeader(h), h]));
-  for (const alias of aliases) {
-    const match = normalizedHeaders.get(normalizeHeader(alias));
-    if (match) return match;
-  }
-  return null;
-}
-
 function buildGeneratedSku(): string {
   return `PRD-${Date.now().toString(36).toUpperCase().slice(-5)}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+export async function inspectBulkInventoryWorkbook(file: Express.Multer.File): Promise<WorkbookAnalysisDto> {
+  return analyzeWorkbook(file.originalname, file.buffer);
 }
 
 export async function previewBulkInventoryUpload(params: {
@@ -317,37 +148,45 @@ export async function previewBulkInventoryUpload(params: {
   file: Express.Multer.File;
   uploadMode: BulkUploadMode;
   columnMapping?: Record<string, string>;
+  sheetName?: string;
+  headerRowIndex?: number;
+  duplicateStrategy?: InventoryImportDuplicateStrategy;
 }): Promise<{
   upload: BulkUploadRecordDto;
   detectedHeaders: string[];
   duplicateWarning: string | null;
+  warnings: string[];
+  analysis: WorkbookAnalysisDto;
+  mapping: Partial<Record<InventoryImportFieldKey, string>>;
+  sheetName: string;
+  headerRowIndex: number;
 }> {
-  const { actor, file, uploadMode, columnMapping } = params;
-  const { headers, records } = await parseSpreadsheetBuffer(file.originalname, file.buffer);
+  const { actor, file, uploadMode, columnMapping, sheetName, headerRowIndex } = params;
+  const prepared: PreparedImport = await prepareImport(file.originalname, file.buffer, {
+    sheetName,
+    headerRowIndex,
+    columnMapping,
+  });
+  const { headers, records } = prepared;
+  const mapping = prepared.mapping;
+  const duplicateStrategy: InventoryImportDuplicateStrategy =
+    params.duplicateStrategy ?? 'REVIEW';
   const fileHash = sha256Hex(file.buffer);
 
-  const skuHeader = findColumnHeader(headers, columnMapping, 'sku', ['sku', 'itemcode', 'productsku', 'code']);
-  const nameHeader = findColumnHeader(headers, columnMapping, 'name', ['productname', 'name', 'itemname', 'product', 'item']);
-  const companyHeader = findColumnHeader(headers, columnMapping, 'companyName', ['companyname', 'company', 'brandname', 'brand', 'manufacturer', 'suppliercompany']);
-  const categoryHeader = findColumnHeader(headers, columnMapping, 'category', ['category', 'group', 'department', 'primarycategory']);
-  const subcategoryHeader = findColumnHeader(headers, columnMapping, 'subcategory', ['subcategory', 'type', 'section']);
-  const unitHeader = findColumnHeader(headers, columnMapping, 'unit', ['unit', 'uom', 'unitname', 'measure']);
-  const qtyHeader = findColumnHeader(headers, columnMapping, 'quantity', ['quantity', 'qty', 'stock', 'closingstock', 'receivedqty', 'count']);
-  const purchasePriceHeader = findColumnHeader(headers, columnMapping, 'purchasePrice', ['purchaseprice', 'purchasecost', 'costprice', 'cost', 'price']);
-  const sellingPriceHeader = findColumnHeader(headers, columnMapping, 'sellingPrice', ['sellingprice', 'mrp']);
-  const brandHeader = findColumnHeader(headers, columnMapping, 'brandName', ['brandname', 'brand']);
-  const minStockHeader = findColumnHeader(headers, columnMapping, 'minimumStock', ['minimumquantity', 'minimumstock', 'minstock', 'minqty', 'reorderlevel']);
-  const restockTargetHeader = findColumnHeader(headers, columnMapping, 'restockTarget', ['restocktarget', 'targetstock', 'targetqty']);
-  const expiryHeader = findColumnHeader(headers, columnMapping, 'expiryDate', ['expirydate', 'expiry', 'expdate']);
-
-  if (!qtyHeader || (!skuHeader && !nameHeader)) {
-    throw new HttpError(
-      400,
-      'Required columns missing. Ensure your spreadsheet includes "Product Name" (with "Company Name") and "Quantity", or "SKU" and "Quantity".',
-      'REQUIRED_COLUMNS_MISSING',
-      { detectedHeaders: headers }
-    );
-  }
+  const skuHeader = mapping.sku ? 'sku' : null;
+  const nameHeader = mapping.name ? 'name' : null;
+  const companyHeader = mapping.companyName ? 'companyName' : null;
+  const categoryHeader = mapping.category ? 'category' : null;
+  const subcategoryHeader = mapping.subcategory ? 'subcategory' : null;
+  const unitHeader = mapping.unit ? 'unit' : null;
+  const qtyHeader = 'quantity';
+  const purchasePriceHeader = mapping.purchasePrice ? 'purchasePrice' : null;
+  const sellingPriceHeader = mapping.sellingPrice ? 'sellingPrice' : null;
+  const brandHeader = mapping.brandName ? 'brandName' : null;
+  const minStockHeader = mapping.minimumStock ? 'minimumStock' : null;
+  const restockTargetHeader = mapping.restockTarget ? 'restockTarget' : null;
+  const expiryHeader = mapping.expiryDate ? 'expiryDate' : null;
+  const barcodeHeader = mapping.barcode ? 'barcode' : null;
 
   return runWithRbacContext(actor, async (tx) => {
     const priorSameFile = await tx.inventoryUpload.findFirst({
@@ -388,6 +227,117 @@ export async function previewBulkInventoryUpload(params: {
     let invalidRows = 0;
     let duplicateSkuRows = 0;
 
+    const productByBarcode = new Map<string, (typeof allProducts)[number]>();
+    for (const product of allProducts) {
+      if (product.barcode) productByBarcode.set(product.barcode.trim().toUpperCase(), product);
+    }
+
+    const normalizeName = (value: string) => normalizeMatchKey(value);
+    const nameSimilarity = (a: string, b: string): number => {
+      if (!a || !b) return 0;
+      if (a === b) return 1;
+      const pairs = (value: string) => {
+        const out: string[] = [];
+        for (let i = 0; i < value.length - 1; i++) out.push(value.slice(i, i + 2));
+        return out;
+      };
+      const aPairs = pairs(a);
+      const bPairs = pairs(b);
+      if (aPairs.length === 0 || bPairs.length === 0) return 0;
+      const counts = new Map<string, number>();
+      for (const pair of aPairs) counts.set(pair, (counts.get(pair) ?? 0) + 1);
+      let overlap = 0;
+      for (const pair of bPairs) {
+        const remaining = counts.get(pair) ?? 0;
+        if (remaining > 0) {
+          overlap++;
+          counts.set(pair, remaining - 1);
+        }
+      }
+      return (2 * overlap) / (aPairs.length + bPairs.length);
+    };
+
+    // Detect repeated products before matching so a repeated row is never counted twice.
+    const duplicateGroups = new Map<string, number[]>();
+    records.forEach((record, idx) => {
+      const sku = skuHeader ? (record[skuHeader] ?? '').trim().toUpperCase() : '';
+      const name = nameHeader ? (record[nameHeader] ?? '').trim() : '';
+      const company = companyHeader ? (record[companyHeader] ?? '').trim() : '';
+      const barcode = barcodeHeader ? (record[barcodeHeader] ?? '').trim().toUpperCase() : '';
+      const key = sku
+        ? `sku::${sku}`
+        : name
+          ? `name::${normalizeMatchKey(company)}::${normalizeMatchKey(name)}`
+          : barcode
+            ? `barcode::${barcode}`
+            : '';
+      if (!key) return;
+      const list = duplicateGroups.get(key) ?? [];
+      list.push(idx);
+      duplicateGroups.set(key, list);
+    });
+
+    const duplicatePolicyWarnings: string[] = [];
+    const effectiveStrategy: InventoryImportDuplicateStrategy =
+      duplicateStrategy === 'COMBINE' && uploadMode === BulkUploadMode.REPLACEMENT
+        ? 'REVIEW'
+        : duplicateStrategy;
+    if (duplicateStrategy === 'COMBINE' && uploadMode === BulkUploadMode.REPLACEMENT) {
+      duplicatePolicyWarnings.push(
+        'Duplicate rows cannot be combined in replacement mode because the correct closing quantity is ambiguous. Review or exclude them individually.'
+      );
+    }
+
+    const duplicatePlan = new Map<
+      number,
+      { primary: boolean; duplicateOfRow: number | null; combinedQty: number | null }
+    >();
+    for (const [, indexes] of duplicateGroups) {
+      if (indexes.length < 2) continue;
+      const groupRowNumbers = indexes.map((i) => prepared.rowNumbers[i] ?? i + 2);
+      const firstIdx = indexes[0];
+      const lastIdx = indexes[indexes.length - 1];
+
+      if (effectiveStrategy === 'COMBINE') {
+        let sum = 0;
+        let allValid = true;
+        for (const i of indexes) {
+          const qty = parseLooseNumber(records[i].quantity ?? '');
+          if (qty === null || qty < 0) {
+            allValid = false;
+            break;
+          }
+          sum += qty;
+        }
+        indexes.forEach((i) =>
+          duplicatePlan.set(i, {
+            primary: i === firstIdx,
+            duplicateOfRow: i === firstIdx ? null : groupRowNumbers[0],
+            combinedQty:
+              i === firstIdx && allValid
+                ? fromMilliUnits(toMilliUnits(sum))
+                : null,
+          })
+        );
+      } else if (effectiveStrategy === 'FIRST') {
+        indexes.forEach((i) =>
+          duplicatePlan.set(i, {
+            primary: i === firstIdx,
+            duplicateOfRow: i === firstIdx ? null : groupRowNumbers[0],
+            combinedQty: null,
+          })
+        );
+      } else if (effectiveStrategy === 'LAST') {
+        indexes.forEach((i) =>
+          duplicatePlan.set(i, {
+            primary: i === lastIdx,
+            duplicateOfRow: i === lastIdx ? null : groupRowNumbers[groupRowNumbers.length - 1],
+            combinedQty: null,
+          })
+        );
+      }
+    }
+
     const previewRowInputs: Array<{
       rowNumber: number;
       rawSku: string | null;
@@ -409,10 +359,12 @@ export async function previewBulkInventoryUpload(params: {
       candidates: BulkUploadCandidateDto[];
       validationError: string | null;
       rawRowJson: Record<string, unknown>;
+      proposedFieldChanges: Array<{ field: string; from: string | null; to: string }>;
+      duplicateOfRow: number | null;
     }> = [];
 
     records.forEach((rawObj, idx) => {
-      const rowNumber = idx + 2;
+      const rowNumber = prepared.rowNumbers[idx] ?? idx + 2;
       const rawSku = skuHeader ? (rawObj[skuHeader] ?? '').trim().toUpperCase() : '';
       const rawName = nameHeader ? (rawObj[nameHeader] ?? '').trim() : '';
       const rawCompany = companyHeader ? (rawObj[companyHeader] ?? '').trim() : '';
@@ -429,57 +381,77 @@ export async function previewBulkInventoryUpload(params: {
         errors.push('Missing Product Name (or SKU)');
       }
 
-      if (rawQtyStr === '' || !Number.isFinite(Number(rawQtyStr))) {
-        errors.push('Quantity must be a valid number');
+      const parsedQty = parseLooseNumber(rawQtyStr);
+      if (rawQtyStr === '' || parsedQty === null) {
+        errors.push(`Quantity must be a valid non-negative number (row ${rowNumber})`);
       } else {
-        const parsedQty = fromMilliUnits(toMilliUnits(Number(rawQtyStr)));
-        if (parsedQty < 0) {
+        const roundedQty = fromMilliUnits(toMilliUnits(parsedQty));
+        if (roundedQty < 0) {
           errors.push('Quantity cannot be negative');
         } else {
-          uploadedQty = parsedQty;
+          uploadedQty = roundedQty;
         }
       }
 
-      if (purchasePriceHeader && rawObj[purchasePriceHeader]) {
-        const pp = Number(rawObj[purchasePriceHeader]);
-        if (!Number.isFinite(pp) || pp < 0) {
-          errors.push('Invalid purchase price');
-        }
+      const purchasePriceValue = purchasePriceHeader
+        ? parseLooseNumber(rawObj[purchasePriceHeader] ?? '')
+        : null;
+      if (purchasePriceHeader && (rawObj[purchasePriceHeader] ?? '').trim() && (purchasePriceValue === null || purchasePriceValue < 0)) {
+        errors.push('Purchase price could not be interpreted as a valid amount');
       }
 
-      if (sellingPriceHeader && rawObj[sellingPriceHeader]) {
-        const sp = Number(rawObj[sellingPriceHeader]);
-        if (!Number.isFinite(sp) || sp < 0) {
-          errors.push('Invalid selling price');
-        }
+      const sellingPriceValue = sellingPriceHeader
+        ? parseLooseNumber(rawObj[sellingPriceHeader] ?? '')
+        : null;
+      if (sellingPriceHeader && (rawObj[sellingPriceHeader] ?? '').trim() && (sellingPriceValue === null || sellingPriceValue < 0)) {
+        errors.push('Selling price could not be interpreted as a valid amount');
       }
 
       if (minStockHeader && rawObj[minStockHeader]) {
-        const ms = Number(rawObj[minStockHeader]);
-        if (!Number.isFinite(ms) || ms < 0) {
+        const ms = parseLooseNumber(rawObj[minStockHeader]);
+        if (ms === null || ms < 0) {
           errors.push('Invalid minimum quantity');
         }
       }
 
       if (restockTargetHeader && rawObj[restockTargetHeader]) {
-        const rt = Number(rawObj[restockTargetHeader]);
-        if (!Number.isFinite(rt) || rt < 0) {
+        const rt = parseLooseNumber(rawObj[restockTargetHeader]);
+        if (rt === null || rt < 0) {
           errors.push('Invalid restock target');
         }
       }
 
       if (expiryHeader && rawObj[expiryHeader]) {
-        const d = new Date(rawObj[expiryHeader]);
-        if (Number.isNaN(d.getTime())) {
-          errors.push('Invalid expiry date format (use YYYY-MM-DD)');
+        if (!parseLooseDate(rawObj[expiryHeader])) {
+          errors.push('Expiry date is invalid (use YYYY-MM-DD or DD/MM/YYYY)');
         }
+      }
+
+      const duplicatePlanEntry = duplicatePlan.get(idx) ?? null;
+      const isSkippedDuplicate =
+        effectiveStrategy !== 'REVIEW' && duplicatePlanEntry ? !duplicatePlanEntry.primary : false;
+      if (
+        effectiveStrategy === 'COMBINE' &&
+        duplicatePlanEntry?.primary &&
+        duplicatePlanEntry.combinedQty !== null
+      ) {
+        uploadedQty = duplicatePlanEntry.combinedQty;
       }
 
       let matched: (typeof allProducts)[number] | undefined;
       let candidates: BulkUploadCandidateDto[] = [];
+      let fuzzySuggested = false;
       let matchStatus: BulkUploadRowPreviewDto['matchStatus'] = 'INVALID';
 
-      if (rawSku && seenSkus.has(rawSku)) {
+      if (isSkippedDuplicate) {
+        matchStatus = rawSku ? 'DUPLICATE_SKU' : 'DUPLICATE_ROW';
+        errors.push(
+          effectiveStrategy === 'COMBINE'
+            ? `Duplicate row merged into row ${duplicatePlanEntry?.duplicateOfRow}`
+            : `Duplicate row skipped in favour of row ${duplicatePlanEntry?.duplicateOfRow}`
+        );
+        duplicateSkuRows++;
+      } else if (rawSku && seenSkus.has(rawSku)) {
         matchStatus = 'DUPLICATE_SKU';
         errors.push(`Duplicate SKU in sheet (first appeared at row ${seenSkus.get(rawSku)})`);
         duplicateSkuRows++;
@@ -499,6 +471,11 @@ export async function previewBulkInventoryUpload(params: {
       if (matchStatus !== 'DUPLICATE_SKU' && matchStatus !== 'DUPLICATE_ROW') {
         if (rawSku) {
           matched = productBySku.get(rawSku);
+        }
+
+        if (!matched && barcodeHeader) {
+          const rawBarcode = (rawObj[barcodeHeader] ?? '').trim().toUpperCase();
+          if (rawBarcode) matched = productByBarcode.get(rawBarcode);
         }
 
         if (!matched && !isSkuModeSheet && rawName) {
@@ -536,6 +513,31 @@ export async function previewBulkInventoryUpload(params: {
           }
         }
 
+        // Fuzzy name matches are suggestions only: the administrator must confirm them.
+        if (!matched && candidates.length === 0 && rawName && !isSkuModeSheet) {
+          const target = normalizeName(rawName);
+          const suggestionsFound = allProducts
+            .map((product) => ({
+              product,
+              score: nameSimilarity(target, normalizeName(product.name)),
+            }))
+            .filter((entry) => entry.score >= 0.74)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 5);
+
+          if (suggestionsFound.length > 0) {
+            candidates = suggestionsFound.map(({ product }) => ({
+              productId: product.id,
+              productNumber: (product as { productNumber?: number }).productNumber ?? 0,
+              name: product.name,
+              companyName: product.companyName,
+              unitAbbreviation: product.unit.abbreviation,
+              currentQuantity: fromMilliUnits(toMilliUnits(toNum(product.currentQuantity))),
+            }));
+            fuzzySuggested = true;
+          }
+        }
+
         if (matched && uploadedQty !== null && !matched.unit.allowDecimal && !Number.isInteger(uploadedQty)) {
           errors.push(`Unit "${matched.unit.abbreviation}" only accepts whole numbers`);
         }
@@ -543,7 +545,7 @@ export async function previewBulkInventoryUpload(params: {
         if (errors.length > 0) {
           matchStatus = 'INVALID';
           invalidRows++;
-        } else if (candidates.length > 1) {
+        } else if (candidates.length > 1 || (candidates.length > 0 && fuzzySuggested)) {
           matchStatus = 'AMBIGUOUS';
           ambiguousRowsCount++;
         } else if (matched) {
@@ -587,6 +589,31 @@ export async function previewBulkInventoryUpload(params: {
         proposedHealth = computeStockHealth(uploadedQty, previewMin, resolveCriticalThreshold(previewMin));
       }
 
+      const proposedFieldChanges: Array<{ field: string; from: string | null; to: string }> = [];
+      if (matched) {
+        const addChange = (field: string, from: string | null, to: string) => {
+          const trimmed = to.trim();
+          if (!trimmed) return;
+          if (normalizeMatchKey(from ?? '') === normalizeMatchKey(trimmed)) return;
+          proposedFieldChanges.push({ field, from: from ?? null, to: trimmed });
+        };
+        const addAmountChange = (field: string, from: number, to: number | null) => {
+          if (to === null) return;
+          if (Number(from.toFixed(3)) === Number(to.toFixed(3))) return;
+          proposedFieldChanges.push({ field, from: String(from), to: String(to) });
+        };
+
+        addChange('Company', matched.companyName, rawCompany);
+        addChange('Brand', matched.brandName, brandHeader ? rawObj[brandHeader] ?? '' : '');
+        addChange('Category', matched.category?.name ?? '', rawCategory);
+        if (unitHeader) addChange('Unit', matched.unit.name, rawObj[unitHeader] ?? '');
+        addAmountChange('Purchase price', toNum(matched.purchaseCost), purchasePriceValue);
+        addAmountChange('Selling price', toNum(matched.sellingPrice), sellingPriceValue);
+        if (minStockHeader && (rawObj[minStockHeader] ?? '').trim()) {
+          addAmountChange('Minimum stock', toNum(matched.minimumStock), parseLooseNumber(rawObj[minStockHeader]));
+        }
+      }
+
       previewRowInputs.push({
         rowNumber,
         rawSku: rawSku || null,
@@ -607,6 +634,8 @@ export async function previewBulkInventoryUpload(params: {
         matchStatus,
         candidates,
         validationError: errors.length > 0 ? errors.join('; ') : null,
+        proposedFieldChanges,
+        duplicateOfRow: duplicatePlanEntry?.duplicateOfRow ?? null,
         rawRowJson: {
           ...rawObj,
           _normalized: {
@@ -697,6 +726,8 @@ export async function previewBulkInventoryUpload(params: {
       validationError: r.validationError,
       applied: r.applied,
       rawRow: r.rawRowJson as Record<string, unknown>,
+      proposedFieldChanges: previewRowInputs[i]?.proposedFieldChanges ?? [],
+      duplicateOfRow: previewRowInputs[i]?.duplicateOfRow ?? null,
     }));
 
     const duplicateWarning = priorSameFile
@@ -730,6 +761,11 @@ export async function previewBulkInventoryUpload(params: {
       },
       detectedHeaders: headers,
       duplicateWarning,
+      warnings: [...prepared.warnings, ...duplicatePolicyWarnings],
+      analysis: prepared.analysis,
+      mapping,
+      sheetName: prepared.sheetName,
+      headerRowIndex: prepared.headerRowIndex,
     };
   });
 }
@@ -764,6 +800,21 @@ export async function confirmBulkInventoryUpload(params: {
         409,
         `Upload batch ${upload.uploadCode} has already been ${upload.status.toLowerCase()}.`,
         'UPLOAD_ALREADY_PROCESSED'
+      );
+    }
+
+    const unresolvedAmbiguous = (upload.rows as any[]).filter((row) => {
+      if (row.matchStatus !== 'AMBIGUOUS') return false;
+      const resolution =
+        params.resolutions?.[row.id] ?? params.resolutions?.[String(row.rowNumber)];
+      return !resolution;
+    });
+    if (unresolvedAmbiguous.length > 0) {
+      throw new HttpError(
+        409,
+        `${unresolvedAmbiguous.length} row(s) look like an existing product but need your confirmation before importing. Choose the correct product, create a new one, or skip the row.`,
+        'UNRESOLVED_AMBIGUITY',
+        { rowNumbers: unresolvedAmbiguous.map((row) => row.rowNumber) }
       );
     }
 
@@ -903,14 +954,40 @@ export async function confirmBulkInventoryUpload(params: {
           normalized.restockTarget && Number.isFinite(Number(normalized.restockTarget))
             ? { restockTarget: fromMilliUnits(toMilliUnits(normalized.restockTarget)) }
             : {};
+        const optionalSellingUpdate =
+          normalized.sellingPrice && Number.isFinite(Number(normalized.sellingPrice))
+            ? { sellingPrice: fromPaise(toPaise(normalized.sellingPrice)) }
+            : {};
+        // Only overwrite descriptive fields when the sheet actually supplied a value.
+        const optionalCompanyUpdate = normalized.companyName?.trim()
+          ? { companyName: normalized.companyName.trim() }
+          : {};
+        const optionalBrandUpdate = normalized.brandName?.trim()
+          ? { brandName: normalized.brandName.trim() }
+          : {};
+        const resolvedMappedCategory = normalized.category
+          ? categoryByNormalizedName.get(normalizeMatchKey(normalized.category))
+          : undefined;
+        const optionalCategoryUpdate = resolvedMappedCategory
+          ? { categoryId: resolvedMappedCategory.id }
+          : {};
+        const resolvedMappedUnit = normalized.unit
+          ? unitByNormalized.get(normalizeMatchKey(normalized.unit))
+          : undefined;
+        const optionalUnitUpdate = resolvedMappedUnit ? { unitId: resolvedMappedUnit.id } : {};
 
         const updatedProduct = await tx.inventoryProduct.update({
           where: { id: liveProduct.id },
           data: {
             currentQuantity: finalQty,
             ...optionalCostUpdate,
+            ...optionalSellingUpdate,
             ...optionalMinUpdate,
             ...optionalRestockUpdate,
+            ...optionalCompanyUpdate,
+            ...optionalBrandUpdate,
+            ...optionalCategoryUpdate,
+            ...optionalUnitUpdate,
             version: { increment: 1 },
             lastStockUpdatedAt: new Date(),
             lastEditedById: actor.id,
@@ -983,10 +1060,39 @@ export async function confirmBulkInventoryUpload(params: {
           ? unitByNormalized.get(normalizeMatchKey(normalized.unit))
           : null;
 
+        // A category from the sheet that does not exist yet is created once, after review.
+        let importedCategory: (typeof allCategories)[number] | null = null;
+        if (normalized.category?.trim() && !resolvedCatMatch) {
+          const categoryName = normalized.category.trim().slice(0, 80);
+          const categorySlug = normalizeMatchKey(categoryName).slice(0, 60);
+          if (categorySlug) {
+            try {
+              const createdCategory = await tx.inventoryCategory.create({
+                data: {
+                  name: categoryName,
+                  slug: categorySlug,
+                  groupKind: 'CUSTOM',
+                  displayOrder: 100,
+                },
+              });
+              importedCategory = createdCategory as (typeof allCategories)[number];
+              allCategories.push(importedCategory);
+              categoryByNormalizedName.set(
+                normalizeMatchKey(categoryName),
+                importedCategory
+              );
+            } catch {
+              importedCategory = null;
+            }
+          }
+        }
+
+        const effectiveCatMatch = resolvedCatMatch ?? importedCategory;
+
         const targetPrimaryCat =
-          (resolvedCatMatch?.parentId
-            ? allCategories.find((c) => c.id === resolvedCatMatch.parentId)
-            : resolvedCatMatch) ??
+          (effectiveCatMatch?.parentId
+            ? allCategories.find((c) => c.id === effectiveCatMatch.parentId)
+            : effectiveCatMatch) ??
           (resolvedSubMatch?.parentId
             ? allCategories.find((c) => c.id === resolvedSubMatch.parentId)
             : null) ??
@@ -1004,7 +1110,12 @@ export async function confirmBulkInventoryUpload(params: {
 
         const purchaseCost = normalized.purchasePrice ? fromPaise(toPaise(normalized.purchasePrice)) : 0;
         const sellingPrice = normalized.sellingPrice ? fromPaise(toPaise(normalized.sellingPrice)) : 0;
-        const minStock = normalized.minimumStock ? fromMilliUnits(toMilliUnits(normalized.minimumStock)) : 5;
+        const defaultMinStock = settings?.defaultMinimumStock
+          ? toNum(settings.defaultMinimumStock)
+          : 5;
+        const minStock = normalized.minimumStock
+          ? fromMilliUnits(toMilliUnits(normalized.minimumStock))
+          : fromMilliUnits(toMilliUnits(defaultMinStock));
         const restockTarget = normalized.restockTarget ? fromMilliUnits(toMilliUnits(normalized.restockTarget)) : null;
 
         const created = await tx.inventoryProduct.create({

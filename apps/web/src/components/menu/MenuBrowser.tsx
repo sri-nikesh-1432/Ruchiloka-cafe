@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Clock, Printer, Search, SlidersHorizontal, Utensils } from 'lucide-react';
+import { Clock, Printer, Search, SlidersHorizontal, Utensils } from 'lucide-react';
 import {
   MENU_CATEGORY_META,
   getCategoryServiceStatus,
@@ -12,7 +12,6 @@ import {
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import {
-  EditorialReveal,
   PageTransitionWrapper,
   StaggerContainer,
   StaggerItem,
@@ -34,7 +33,7 @@ const CATEGORY_TABS: Array<{ slug: MenuCategorySlug | 'all'; label: string; href
 ];
 
 export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
-  const { publicSettings, cart, openOrderModal, user } = useApp();
+  const { publicSettings } = useApp();
   const [items, setItems] = useState<MenuItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -222,37 +221,6 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
             </div>
           </div>
         </div>
-
-        {/* Floating Order Strip if Tray has items */}
-        {cart.itemCount > 0 && (
-          <EditorialReveal className="mt-6 flex flex-col gap-3 rounded-2xl border border-cognac/30 bg-beige px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-dark-brown">
-                {cart.itemCount} {cart.itemCount === 1 ? 'item' : 'items'} in your tray ·{' '}
-                <span className="font-mono">₹{cart.subtotalInr}</span>
-              </p>
-              <p className="text-xs text-coffee-muted">
-                Ready to review or proceed to Swiggy / Zomato ordering.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Link
-                href="/cart"
-                className="rounded-full border border-beige-border bg-ivory px-4 py-2 text-xs font-semibold uppercase tracking-wider text-dark-brown hover:border-cognac"
-              >
-                View Cart
-              </Link>
-              <button
-                type="button"
-                onClick={openOrderModal}
-                className="inline-flex items-center gap-1.5 rounded-full bg-cognac px-5 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:bg-cognac-hover transition-colors"
-              >
-                Order Now
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </EditorialReveal>
-        )}
 
         {/* Menu Grid */}
         <div className="mt-10">

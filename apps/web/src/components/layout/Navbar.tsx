@@ -4,10 +4,9 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { ChevronDown, Menu, X } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { ToranBorderStrip } from '@/components/brand/TraditionalOrnaments';
-import { useApp } from '@/context/AppContext';
 import { EDITORIAL_EASE, ScrollProgressBar } from '@/components/motion/MotionPrimitives';
 
 const MENU_DROPDOWN = [
@@ -22,7 +21,6 @@ const NAV_LINKS = [
   { href: '/', label: 'Home' },
   { href: '/menu', label: 'Our Menu', hasDropdown: true },
   { href: '/about', label: 'About Us' },
-  { href: '/reserve', label: 'Reservations' },
   { href: '/contact', label: 'Contact' },
   { href: '/gallery', label: 'Gallery' },
   { href: '/reviews', label: 'Reviews' },
@@ -35,7 +33,6 @@ export function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuDropdownOpen, setMenuDropdownOpen] = useState(false);
-  const { user, cart, openCartDrawer } = useApp();
 
   useEffect(() => {
     const onScroll = () => {
@@ -174,37 +171,6 @@ export function Navbar() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
-            <Link
-              href={user ? '/profile' : '/login'}
-              className="hidden sm:inline-flex items-center gap-2 rounded-full border border-beige-border bg-ivory px-4 py-2 text-xs font-semibold tracking-wider text-dark-brown shadow-xs transition-all hover:border-cognac hover:text-cognac"
-            >
-              <User className="h-3.5 w-3.5 text-cognac" />
-              <span>{user ? user.name.split(' ')[0] : 'Sign In'}</span>
-            </Link>
-
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              onClick={openCartDrawer}
-              aria-label={`Open tray with ${cart.itemCount} items`}
-              className="relative inline-flex items-center gap-2 rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold tracking-wider uppercase text-cream shadow-sm transition-all hover:bg-coffee"
-            >
-              <ShoppingBag className="h-3.5 w-3.5" />
-              <span className="hidden xs:inline">Tray</span>
-              <AnimatePresence mode="popLayout">
-                <motion.span
-                  key={cart.itemCount}
-                  initial={{ scale: 0.7, opacity: 0.6 }}
-                  animate={{ scale: [1, 1.2, 1], opacity: 1 }}
-                  exit={{ scale: 0.7, opacity: 0 }}
-                  transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
-                  className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-ivory px-1.5 font-mono text-[11px] font-bold text-dark-brown"
-                >
-                  {cart.itemCount}
-                </motion.span>
-              </AnimatePresence>
-            </motion.button>
-
             <button
               type="button"
               onClick={() => setMobileOpen((prev) => !prev)}
@@ -245,25 +211,6 @@ export function Navbar() {
                   </Link>
                 );
               })}
-
-              <div className="my-3 h-px bg-beige-border" />
-
-              <div className="grid grid-cols-2 gap-3">
-                <Link
-                  href="/cart"
-                  className="flex items-center justify-center gap-2 rounded-xl border border-beige-border bg-ivory px-4 py-3 text-sm font-medium text-dark-brown"
-                >
-                  <ShoppingBag className="h-4 w-4 text-cognac" />
-                  Cart ({cart.itemCount})
-                </Link>
-                <Link
-                  href={user ? '/profile' : '/login'}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-dark-brown px-4 py-3 text-sm font-medium text-cream"
-                >
-                  <User className="h-4 w-4" />
-                  {user ? 'Profile' : 'Sign In'}
-                </Link>
-              </div>
             </nav>
           </motion.div>
         )}

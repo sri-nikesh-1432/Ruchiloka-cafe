@@ -2,9 +2,8 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Clock, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, Clock } from 'lucide-react';
 import type { MenuItemDto } from '@ruchiloka/shared';
-import { useApp } from '@/context/AppContext';
 
 interface MenuItemCardProps {
   item: MenuItemDto;
@@ -35,19 +34,6 @@ export function DietaryBadge({ isVegetarian }: { isVegetarian: boolean }) {
 }
 
 export function MenuItemCard({ item, onInspect }: MenuItemCardProps) {
-  const { addToCart } = useApp();
-  const hasCustomizations = item.variants.length > 0 || item.addons.length > 0;
-
-  const handlePrimaryAction = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!item.isAvailable) return;
-    if (hasCustomizations) {
-      onInspect(item);
-      return;
-    }
-    await addToCart({ item, quantity: 1 });
-  };
-
   return (
     <motion.article
       whileHover={{ y: -4 }}
@@ -107,28 +93,17 @@ export function MenuItemCard({ item, onInspect }: MenuItemCardProps) {
 
           <motion.button
             type="button"
-            disabled={!item.isAvailable}
-            whileHover={item.isAvailable ? { scale: 1.03 } : undefined}
-            whileTap={item.isAvailable ? { scale: 0.95 } : undefined}
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.95 }}
             transition={{ duration: 0.18 }}
-            onClick={(e) => void handlePrimaryAction(e)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
-              item.isAvailable
-                ? 'bg-dark-brown text-cream hover:bg-cognac'
-                : 'cursor-not-allowed bg-beige text-coffee-soft'
-            }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInspect(item);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold uppercase tracking-wider text-cream transition-colors hover:bg-cognac"
           >
-            {hasCustomizations ? (
-              <>
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Customize
-              </>
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5" />
-                Add to Tray
-              </>
-            )}
+            View Details
+            <ArrowRight className="h-3.5 w-3.5" />
           </motion.button>
         </div>
       </div>

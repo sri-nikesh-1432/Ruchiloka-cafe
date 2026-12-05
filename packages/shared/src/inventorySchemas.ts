@@ -41,6 +41,13 @@ export const AdjustmentReasonCodeSchema = z.enum([
 export const BulkUploadModeSchema = z.enum(['REPLACEMENT', 'ADDITION']);
 export type BulkUploadMode = z.infer<typeof BulkUploadModeSchema>;
 
+export const InventoryImportDuplicateStrategySchema = z.enum([
+  'REVIEW',
+  'COMBINE',
+  'FIRST',
+  'LAST',
+]);
+
 export const StockAlertTypeSchema = z.enum([
   'LOW_STOCK',
   'CRITICAL_STOCK',

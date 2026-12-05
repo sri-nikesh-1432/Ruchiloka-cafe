@@ -10,6 +10,7 @@ import {
   CreateInventoryUnitSchema,
   CreatePurchaseSchema,
   CreateSupplierSchema,
+  InventoryImportDuplicateStrategySchema,
   ManualStockAdjustmentSchema,
   ReceivePurchaseStockSchema,
   ReviewAlertSchema,
@@ -26,6 +27,7 @@ import {
   confirmBulkInventoryUpload,
   exportBulkUploadReportBuffer,
   generateBulkTemplateBuffer,
+  inspectBulkInventoryWorkbook,
   listBulkUploadHistory,
   previewBulkInventoryUpload,
 } from './inventory.bulk.service';
@@ -300,6 +302,19 @@ inventoryRouter.get(
 );
 
 inventoryRouter.post(
+  '/uploads/inspect',
+  requirePermission('inventory.upload'),
+  bulkSpreadsheetUpload.single('file'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      throw new HttpError(400, 'Please select an .xlsx or .csv spreadsheet file.', 'MISSING_FILE');
+    }
+    const analysis = await inspectBulkInventoryWorkbook(req.file);
+    res.json({ success: true, data: analysis });
+  })
+);
+
+inventoryRouter.post(
   '/uploads/preview',
   requirePermission('inventory.upload'),
   bulkSpreadsheetUpload.single('file'),
@@ -311,6 +326,27 @@ inventoryRouter.post(
     if (!modeParsed.success) {
       throw new HttpError(400, 'Upload mode must be REPLACEMENT or ADDITION.', 'INVALID_UPLOAD_MODE');
     }
+
+    const duplicateStrategyParsed = InventoryImportDuplicateStrategySchema.safeParse(
+      req.body?.duplicateStrategy ?? 'REVIEW'
+    );
+    if (!duplicateStrategyParsed.success) {
+      throw new HttpError(400, 'Duplicate strategy is not recognised.', 'INVALID_DUPLICATE_STRATEGY');
+    }
+
+    const headerRowIndexRaw = req.body?.headerRowIndex;
+    const headerRowIndex =
+      headerRowIndexRaw === undefined || headerRowIndexRaw === ''
+        ? undefined
+        : Number(headerRowIndexRaw);
+    if (headerRowIndex !== undefined && (!Number.isInteger(headerRowIndex) || headerRowIndex < 1)) {
+      throw new HttpError(400, 'Header row must be a positive row number.', 'INVALID_HEADER_ROW');
+    }
+
+    const sheetName =
+      typeof req.body?.sheetName === 'string' && req.body.sheetName.trim()
+        ? req.body.sheetName.trim()
+        : undefined;
 
     let columnMapping: Record<string, string> | undefined;
     if (typeof req.body?.columnMapping === 'string' && req.body.columnMapping.trim()) {
@@ -326,6 +362,9 @@ inventoryRouter.post(
       file: req.file,
       uploadMode: modeParsed.data,
       columnMapping,
+      sheetName,
+      headerRowIndex,
+      duplicateStrategy: duplicateStrategyParsed.data,
     });
     res.status(201).json({ success: true, data: preview });
   })
