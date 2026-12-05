@@ -207,7 +207,7 @@ export function GalleryView() {
             </h2>
           </div>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:pb-8 items-start">
+          <div className="flex flex-wrap justify-center gap-6 lg:pb-8">
             {photos.map((photo, idx) => {
               const isBroken = Boolean(failedImages[photo.id]);
               return (
@@ -215,7 +215,7 @@ export function GalleryView() {
                   key={photo.id}
                   delay={Math.min((idx % 3) * 0.08, 0.24)}
                   yOffset={22}
-                  className={idx % 3 === 1 ? 'lg:mt-7' : idx % 3 === 2 ? 'lg:mt-3' : ''}
+                  className="flex w-full sm:w-[calc(50%_-_0.75rem)] lg:w-[calc(33.333%_-_1rem)]"
                 >
                   <article
                     className="group flex h-full flex-col overflow-hidden rounded-3xl border border-beige-border bg-ivory shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-cognac/60 hover:shadow-editorial"
@@ -253,7 +253,7 @@ export function GalleryView() {
 
                     <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
                       <div className="space-y-1.5">
-                        <h3 className="font-serif text-xl font-semibold text-dark-brown">
+                        <h3 className="line-clamp-2 font-serif text-xl font-semibold text-dark-brown">
                           {photo.title}
                         </h3>
                         <p className="text-xs leading-relaxed text-coffee-muted line-clamp-2">
