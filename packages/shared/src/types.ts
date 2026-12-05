@@ -53,7 +53,7 @@ export interface MenuItemDto {
   slug: string;
   description: string;
   priceInr: number;
-  imageUrl: string;
+  imageUrl: string | null;
   isVegetarian: boolean;
   isAvailable: boolean;
   isFeatured: boolean;
@@ -67,7 +67,7 @@ export interface CartItemDto {
   id: string;
   menuItemId: string;
   name: string;
-  imageUrl: string;
+  imageUrl: string | null;
   categorySlug: MenuCategorySlug;
   isAvailable: boolean;
   isVegetarian: boolean;
@@ -148,12 +148,20 @@ export interface PublicSiteSettingsDto {
   cafeAddress: string;
   cafePhone: string;
   operatingHours: OperatingWindow[];
-  reservationSlotMinutes: number;
-  maxGuestsPerSlot: number;
+  /** Public consumers only; falls back to the café defaults when the API omits it. */
+  reservationSlotMinutes?: number;
+  maxGuestsPerSlot?: number;
   instagramUrl: string | null;
   facebookUrl: string | null;
   swiggyListingUrl: string | null;
   zomatoListingUrl: string | null;
+  swiggyRestaurantId?: string | null;
+  zomatoRestaurantId?: string | null;
+  swiggyApiHandoffEnabled?: boolean;
+  zomatoApiHandoffEnabled?: boolean;
+  /** Only present on admin settings payloads. */
+  maxTablesPerSlot?: number;
+  autoConfirmReservations?: boolean;
 }
 
 export interface AdminSettingsDto extends PublicSiteSettingsDto {

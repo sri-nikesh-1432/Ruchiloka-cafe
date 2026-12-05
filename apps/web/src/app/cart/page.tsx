@@ -88,7 +88,7 @@ export default function CartPage() {
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={item.imageUrl}
+                    src={item.imageUrl ?? '/images/placeholder.webp'}
                     alt={item.name}
                     className="h-28 w-full sm:w-28 shrink-0 rounded-2xl object-cover bg-beige"
                   />

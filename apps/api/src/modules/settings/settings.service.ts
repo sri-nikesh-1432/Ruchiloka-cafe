@@ -54,12 +54,12 @@ export async function getPublicSettings(): Promise<PublicSiteSettingsDto> {
     cafeAddress: record.cafeAddress,
     cafePhone: record.cafePhone,
     operatingHours: parseOperatingHours(record.operatingHoursJson),
-    reservationSlotMinutes: record.reservationSlotMinutes,
-    maxGuestsPerSlot: record.maxGuestsPerSlot,
     instagramUrl: record.instagramUrl ?? VERIFIED_LINKS.instagramProfileUrl,
     facebookUrl: record.facebookUrl,
     swiggyListingUrl: record.swiggyListingUrl ?? config.ordering.swiggyListingUrl ?? null,
     zomatoListingUrl: record.zomatoListingUrl ?? config.ordering.zomatoListingUrl ?? null,
+    reservationSlotMinutes: record.reservationSlotMinutes,
+    maxGuestsPerSlot: record.maxGuestsPerSlot,
   };
 }
 
@@ -78,12 +78,12 @@ export async function getAdminSettings(): Promise<AdminSettingsDto> {
   return {
     ...publicView,
     notificationEmails: mergedEmails,
-    maxTablesPerSlot: record.maxTablesPerSlot,
-    autoConfirmReservations: record.autoConfirmReservations,
     swiggyRestaurantId: record.swiggyRestaurantId ?? config.ordering.swiggyRestaurantId ?? null,
     zomatoRestaurantId: record.zomatoRestaurantId ?? config.ordering.zomatoRestaurantId ?? null,
     swiggyApiHandoffEnabled: config.ordering.enableSwiggyApiHandoff,
     zomatoApiHandoffEnabled: config.ordering.enableZomatoApiHandoff,
+    maxTablesPerSlot: record.maxTablesPerSlot,
+    autoConfirmReservations: record.autoConfirmReservations,
   };
 }
 

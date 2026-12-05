@@ -252,7 +252,7 @@ export default function AdminDashboardPage() {
     setFormName(item.name);
     setFormDesc(item.description);
     setFormPrice(String(item.priceInr));
-    setFormImageUrl(item.imageUrl);
+    setFormImageUrl(item.imageUrl ?? '');
     setFormVeg(item.isVegetarian);
     setFormAvailable(item.isAvailable);
     setFormFeatured(item.isFeatured);
@@ -809,7 +809,7 @@ export default function AdminDashboardPage() {
                     <div className="flex gap-4">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={item.imageUrl}
+                        src={item.imageUrl ?? '/images/placeholder.webp'}
                         alt={item.name}
                         className="h-20 w-20 shrink-0 rounded-2xl object-cover bg-beige"
                       />

@@ -11,9 +11,6 @@ import { healthRouter } from './modules/health/health.routes';
 import { settingsRouter } from './modules/settings/settings.routes';
 import { categoriesRouter, menuRouter } from './modules/menu/menu.routes';
 import { authRouter } from './modules/auth/auth.routes';
-import { cartRouter } from './modules/cart/cart.routes';
-import { reservationsRouter } from './modules/reservations/reservations.routes';
-import { orderingRouter } from './modules/ordering/ordering.routes';
 import { contactRouter } from './modules/contact/contact.routes';
 import { adminRouter } from './modules/admin/admin.routes';
 import { adminAuthRouter, rbacRouter } from './modules/rbac/rbac.routes';
@@ -112,7 +109,6 @@ export function createApp() {
 
   app.use('/api', generalLimiter);
   app.use('/api/v1/auth/login', sensitiveLimiter);
-  app.use('/api/v1/auth/register', sensitiveLimiter);
   app.use('/api/v1/admin/auth/login', sensitiveLimiter);
   app.use('/api/v1/admin/auth/bootstrap-owner', sensitiveLimiter);
   app.use('/api/v1/admin/auth/forgot-password', sensitiveLimiter);
@@ -120,12 +116,6 @@ export function createApp() {
   app.use('/api/v1/admin/invitations/accept', sensitiveLimiter);
   app.use('/api/v1/contact', sensitiveLimiter);
   app.use('/api/v1/reviews', (req, res, next) => {
-    if (req.method === 'POST') {
-      return sensitiveLimiter(req, res, next);
-    }
-    return next();
-  });
-  app.use('/api/v1/reservations', (req, res, next) => {
     if (req.method === 'POST') {
       return sensitiveLimiter(req, res, next);
     }
@@ -140,9 +130,6 @@ export function createApp() {
   app.use('/api/v1/categories', categoriesRouter);
   app.use('/api/v1/menu', menuRouter);
   app.use('/api/v1/auth', authRouter);
-  app.use('/api/v1/cart', cartRouter);
-  app.use('/api/v1/reservations', reservationsRouter);
-  app.use('/api/v1/ordering', orderingRouter);
   app.use('/api/v1/contact', contactRouter);
   app.use('/api/v1/reviews', reviewsRouter);
   app.use('/api/v1/gallery', galleryRouter);

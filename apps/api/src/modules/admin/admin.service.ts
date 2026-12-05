@@ -16,6 +16,18 @@ import { mapReservationToDto } from '../reservations/reservations.service';
 import { getAdminSettings, getOrCreateSettingsRecord } from '../settings/settings.service';
 import { dispatchReservationNotifications } from '../email/email.service';
 import { recordAuditLog } from '../audit/audit.service';
+import { sanitizeSafeHref } from '@ruchiloka/shared';
+
+/**
+ * Defense-in-depth for stored image links: never persist executable or
+ * remote-projected URLs for media (scripts, HTML, SVG) — only https/http/data-image/relative.
+ */
+function sanitizeStoredImageUrl(raw: string | null | undefined): string {
+  return sanitizeSafeHref(raw ?? '', {
+    allowRelative: true,
+    allowDataImage: true,
+  });
+}
 
 function slugifyName(name: string): string {
   const base = name
@@ -440,7 +452,7 @@ export async function storeMenuImageUpload(params: {
     ipAddress: params.ipAddress,
   });
 
-  return { imageUrl: result.imageUrl };
+  return { imageUrl: sanitizeStoredImageUrl(result.imageUrl) };
 }
 
 export async function listAdminCustomers(search?: string) {

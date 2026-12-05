@@ -92,7 +92,7 @@ export function MenuItemModal({ item, onClose }: MenuItemModalProps) {
           {/* Hero photo */}
           <div className="relative h-56 sm:h-64 shrink-0 overflow-hidden bg-beige">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" />
+            <img src={item.imageUrl ?? '/images/placeholder.webp'} alt={item.name} className="h-full w-full object-cover" />
             <button
               type="button"
               onClick={onClose}

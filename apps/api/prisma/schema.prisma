@@ -195,6 +195,7 @@ model MenuCategory {
   name             String
   description      String?
   serviceWindowKey String     @map("service_window_key")
+  isVisible        Boolean    @default(true) @map("is_visible")
   displayOrder     Int        @default(0) @map("display_order")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
@@ -210,11 +211,12 @@ model MenuItem {
   name            String
   slug            String   @unique
   description     String
-  priceInr        Int      @map("price_inr")
-  imageUrl        String   @map("image_url")
+  priceInr        Decimal  @map("price_inr") @db.Decimal(10, 2)
+  imageUrl        String?  @map("image_url")
   isVegetarian    Boolean  @default(true) @map("is_vegetarian")
   isAvailable     Boolean  @default(true) @map("is_available")
   isFeatured      Boolean  @default(false) @map("is_featured")
+  isVisible       Boolean  @default(true) @map("is_visible")
   prepTimeMinutes Int      @default(15) @map("prep_time_minutes")
   displayOrder    Int      @default(0) @map("display_order")
   createdAt       DateTime @default(now()) @map("created_at")
@@ -431,9 +433,14 @@ model AdminSetting {
   key                     String   @unique @default("default")
   cafeName                String   @map("cafe_name")
   cafePhone               String   @map("cafe_phone")
+  cafeEmail               String   @default("ruchiloka.in@gmail.com") @map("cafe_email")
   cafeAddress             String   @map("cafe_address")
+  mapsUrl                 String?  @map("maps_url")
   notificationEmails      String[] @default([]) @map("notification_emails")
   operatingHoursJson      Json     @map("operating_hours_json")
+  holidayNotice           String?  @map("holiday_notice")
+  holidayNoticeActive     Boolean  @default(false) @map("holiday_notice_active")
+  closureNotice           String?  @map("closure_notice")
   reservationSlotMinutes  Int      @default(30) @map("reservation_slot_minutes")
   maxGuestsPerSlot        Int      @default(24) @map("max_guests_per_slot")
   maxTablesPerSlot        Int      @default(8) @map("max_tables_per_slot")
@@ -475,6 +482,8 @@ model WebsiteReview {
   message       String
   photoUrl      String?                @map("photo_url")
   status        ReviewModerationStatus @default(PENDING)
+  isVisible     Boolean                @default(true) @map("is_visible")
+  displayOrder  Int                    @default(0) @map("display_order")
   adminNote     String?                @map("admin_note")
   moderatedById String?                @map("moderated_by_id") @db.Uuid
   moderatedAt   DateTime?              @map("moderated_at")
@@ -484,7 +493,7 @@ model WebsiteReview {
 
   moderatedBy User? @relation(fields: [moderatedById], references: [id], onDelete: SetNull)
 
-  @@index([status, createdAt])
+  @@index([status, isVisible, displayOrder, createdAt])
   @@map("website_reviews")
 }
 
@@ -1012,4 +1021,106 @@ model InventorySetting {
   updatedAt                  DateTime @updatedAt @map("updated_at")
 
   @@map("inventory_settings")
+}
+
+// ============================================================================
+// WEBSITE CMS, VERSIONING & CENTRAL MEDIA LIBRARY MODELS
+// ============================================================================
+
+enum CmsStage {
+  DRAFT
+  PUBLISHED
+}
+
+enum CmsVersionStatus {
+  PUBLISHED
+  ARCHIVED
+}
+
+model CmsPage {
+  id                String   @id @default(uuid()) @db.Uuid
+  slug              String   @unique
+  title             String
+  draftHeadline     String   @map("draft_headline")
+  draftSubtitle     String?  @map("draft_subtitle")
+  publishedHeadline String   @map("published_headline")
+  publishedSubtitle String?  @map("published_subtitle")
+  draftUpdatedById  String?  @map("draft_updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  sections CmsPageSection[]
+
+  @@map("cms_pages")
+}
+
+model CmsPageSection {
+  id                String   @id @default(uuid()) @db.Uuid
+  pageId            String   @map("page_id") @db.Uuid
+  stage             CmsStage
+  sectionKey        String   @map("section_key")
+  sectionType       String   @map("section_type")
+  title             String
+  kicker            String?
+  heading           String
+  subheading        String?
+  body              String?
+  ctaLabel          String?  @map("cta_label")
+  ctaHref           String?  @map("cta_href")
+  secondaryCtaLabel String?  @map("secondary_cta_label")
+  secondaryCtaHref  String?  @map("secondary_cta_href")
+  imageUrl          String?  @map("image_url")
+  secondaryImageUrl String?  @map("secondary_image_url")
+  imageFocalPoint   String   @default("center center") @map("image_focal_point")
+  layoutVariant     String   @default("default") @map("layout_variant")
+  backgroundTone    String   @default("cream") @map("background_tone")
+  textAlignment     String   @default("left") @map("text_alignment")
+  customItemsJson   Json     @default("[]") @map("custom_items_json")
+  displayOrder      Int      @default(0) @map("display_order")
+  isVisible         Boolean  @default(true) @map("is_visible")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  page CmsPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, stage, sectionKey])
+  @@index([pageId, stage, displayOrder])
+  @@map("cms_page_sections")
+}
+
+model CmsVersion {
+  id             String           @id @default(uuid()) @db.Uuid
+  versionNumber  Int              @unique @map("version_number")
+  status         CmsVersionStatus @default(PUBLISHED)
+  summary        String
+  snapshotJson   Json             @map("snapshot_json")
+  createdById    String?          @map("created_by_id") @db.Uuid
+  createdByEmail String           @map("created_by_email")
+  createdByName  String?          @map("created_by_name")
+  publishedAt    DateTime         @default(now()) @map("published_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([versionNumber(sort: Desc)])
+  @@map("cms_versions")
+}
+
+model CmsMediaAsset {
+  id              String   @id @default(uuid()) @db.Uuid
+  title           String
+  altText         String   @map("alt_text")
+  category        String   @default("general")
+  mimeType        String   @map("mime_type")
+  sizeBytes       Int      @map("size_bytes")
+  width           Int      @default(1200)
+  height          Int      @default(900)
+  imageUrl        String   @map("image_url")
+  storageProvider String   @default("postgres") @map("storage_provider")
+  dataBytes       Bytes?   @map("data_bytes")
+  uploadedById    String?  @map("uploaded_by_id") @db.Uuid
+  uploadedByEmail String?  @map("uploaded_by_email")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([category, createdAt])
+  @@map("cms_media_assets")
 }

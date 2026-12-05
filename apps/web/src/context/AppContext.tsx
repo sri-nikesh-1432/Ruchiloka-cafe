@@ -97,8 +97,6 @@ const DEFAULT_PUBLIC_SETTINGS: PublicSiteSettingsDto = {
   cafeAddress: BUSINESS_INFO.address.full,
   cafePhone: BUSINESS_INFO.phone,
   operatingHours: DEFAULT_OPERATING_WINDOWS,
-  reservationSlotMinutes: 30,
-  maxGuestsPerSlot: 20,
   instagramUrl: null,
   facebookUrl: null,
   swiggyListingUrl: null,
@@ -116,12 +114,17 @@ function computeGuestCartDto(records: GuestCartRecord[]): CartDto {
   const items: CartItemDto[] = records.map((rec) => {
     const addonTotal = rec.addons.reduce((acc, a) => acc + a.priceInr, 0);
     const unitPrice = rec.unitBasePriceInr + rec.variantDeltaInr + addonTotal;
+    const categorySlug = ['tiffins', 'beverages', 'continental', 'snacks'].includes(
+      rec.categorySlug
+    )
+      ? (rec.categorySlug as CartItemDto['categorySlug'])
+      : 'beverages';
     return {
       id: rec.id,
       menuItemId: rec.menuItemId,
       name: rec.name,
-      imageUrl: rec.imageUrl,
-      categorySlug: rec.categorySlug,
+      imageUrl: rec.imageUrl ?? '/images/placeholder.webp',
+      categorySlug,
       isAvailable: rec.isAvailable,
       isVegetarian: rec.isVegetarian,
       unitBasePriceInr: rec.unitBasePriceInr,
@@ -362,7 +365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: existingIdx >= 0 ? compositeId : `${compositeId}::${Date.now()}`,
           menuItemId: item.id,
           name: item.name,
-          imageUrl: item.imageUrl,
+          imageUrl: item.imageUrl ?? '/images/placeholder.webp',
           categorySlug: item.categorySlug,
           isAvailable: item.isAvailable,
           isVegetarian: item.isVegetarian,

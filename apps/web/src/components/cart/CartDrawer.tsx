@@ -100,7 +100,7 @@ export function CartDrawer() {
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={item.imageUrl}
+                          src={item.imageUrl ?? '/images/placeholder.webp'}
                           alt={item.name}
                           className="h-20 w-20 shrink-0 rounded-xl object-cover bg-beige"
                         />

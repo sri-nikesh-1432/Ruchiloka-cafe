@@ -114,7 +114,7 @@ adminRouter.get(
 
 adminRouter.get(
   '/reservations',
-  requirePermission('cafe.reservations.manage'),
+  requirePermission('cafe.menu.manage'),
   asyncHandler(async (req, res) => {
     const list = await listAdminReservations({
       date: typeof req.query.date === 'string' ? req.query.date : undefined,
@@ -127,7 +127,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/reservations/:id',
-  requirePermission('cafe.reservations.manage'),
+  requirePermission('cafe.menu.manage'),
   validateBody(AdminUpdateReservationSchema),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
@@ -227,7 +227,7 @@ adminRouter.post(
 
 adminRouter.get(
   '/customers',
-  requireAnyPermission('cafe.reservations.manage', 'staff.view'),
+  requireAnyPermission('cafe.menu.manage', 'staff.view'),
   asyncHandler(async (req, res) => {
     const customers = await listAdminCustomers(
       typeof req.query.search === 'string' ? req.query.search : undefined
