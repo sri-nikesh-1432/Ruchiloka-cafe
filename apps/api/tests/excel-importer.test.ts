@@ -1,4 +1,7 @@
 import ExcelJS from 'exceljs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeWorkbook,
@@ -7,6 +10,9 @@ import {
   prepareImport,
   suggestColumnMappings,
 } from '../src/modules/inventory/inventory.importer';
+
+const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const fixture = (name: string) => fs.readFileSync(path.join(fixturesDir, name));
 
 async function buildWorkbook(
   sheets: Array<{ name: string; rows: Array<Array<string | number>> }>
@@ -117,6 +123,79 @@ describe('Universal spreadsheet importer', () => {
     await expect(
       prepareImport('wrong-sheet.xlsx', buffer, { sheetName: 'Missing Sheet' })
     ).rejects.toMatchObject({ status: 400, code: 'SHEET_NOT_FOUND' });
+  });
+
+  it('reads a real supplier .xlsx with a cover sheet, title rows and extra columns', async () => {
+    const buffer = fixture('supplier-closing-stock.xlsx');
+
+    const analysis = await analyzeWorkbook('supplier-closing-stock.xlsx', buffer);
+    expect(analysis.format).toBe('xlsx');
+    expect(analysis.sheets.map((sheet) => sheet.name)).toEqual(['Cover', 'Closing Stock', 'Notes']);
+    expect(analysis.recommendedSheetName).toBe('Closing Stock');
+
+    const prepared = await prepareImport('supplier-closing-stock.xlsx', buffer);
+
+    expect(prepared.format).toBe('xlsx');
+    expect(prepared.headerRowIndex).toBe(3);
+    expect(prepared.headers).toEqual([
+      'S.No.',
+      'Item Name',
+      'Available',
+      'Rate',
+      'Brand',
+      'HSN Code',
+      'Remarks',
+    ]);
+    expect(prepared.mapping).toMatchObject({
+      name: 'Item Name',
+      quantity: 'Available',
+      purchasePrice: 'Rate',
+      brandName: 'Brand',
+      description: 'Remarks',
+    });
+    expect(prepared.records[0]).toMatchObject({
+      name: 'Sitafal Delight',
+      quantity: '12',
+      purchasePrice: '85.5',
+      brandName: 'Ruchiloka',
+    });
+    expect(prepared.records).toHaveLength(4);
+    expect(prepared.records[2].name).toBe('');
+    expect(prepared.records[2].description).toBe('blank name row');
+  });
+
+  it('reads legacy .xls files produced by another spreadsheet tool', async () => {
+    const buffer = fixture('legacy-stock.xls');
+
+    const prepared = await prepareImport('legacy-stock.xls', buffer);
+
+    expect(prepared.format).toBe('xls');
+    expect(prepared.headerRowIndex).toBe(2);
+    expect(prepared.headers).toEqual(['Product', 'Stock', 'Cost', 'Company']);
+    expect(prepared.mapping).toMatchObject({
+      name: 'Product',
+      quantity: 'Stock',
+      purchasePrice: 'Cost',
+      companyName: 'Company',
+    });
+    expect(prepared.records).toHaveLength(2);
+    expect(prepared.records[0]).toMatchObject({
+      name: 'Basmati Rice 5kg',
+      quantity: '14',
+      companyName: 'ABC Traders',
+    });
+  });
+
+  it('decodes UTF-16 CSV files exported by Excel', async () => {
+    const text = ['Item;Qty', '"Basmati, Premium";"1,250 pcs"'].join('\r\n');
+    const le = Buffer.from(text, 'utf16le');
+    const buffer = Buffer.concat([Buffer.from([0xff, 0xfe]), le]);
+
+    const prepared = await prepareImport('unicode-stock.csv', buffer);
+
+    expect(prepared.records).toHaveLength(1);
+    expect(prepared.records[0].name).toBe('Basmati, Premium');
+    expect(parseLooseNumber(prepared.records[0].quantity)).toBe(1250);
   });
 
   it('flags genuinely ambiguous labels for human review', () => {

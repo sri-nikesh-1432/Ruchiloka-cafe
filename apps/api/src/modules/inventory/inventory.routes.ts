@@ -307,7 +307,7 @@ inventoryRouter.post(
   bulkSpreadsheetUpload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) {
-      throw new HttpError(400, 'Please select an .xlsx or .csv spreadsheet file.', 'MISSING_FILE');
+      throw new HttpError(400, 'Please select an Excel (.xlsx, .xls) or .csv spreadsheet file.', 'MISSING_FILE');
     }
     const analysis = await inspectBulkInventoryWorkbook(req.file);
     res.json({ success: true, data: analysis });
@@ -320,7 +320,7 @@ inventoryRouter.post(
   bulkSpreadsheetUpload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) {
-      throw new HttpError(400, 'Please select an .xlsx or .csv spreadsheet file.', 'MISSING_FILE');
+      throw new HttpError(400, 'Please select an Excel (.xlsx, .xls) or .csv spreadsheet file.', 'MISSING_FILE');
     }
     const modeParsed = BulkUploadModeSchema.safeParse(req.body?.uploadMode);
     if (!modeParsed.success) {

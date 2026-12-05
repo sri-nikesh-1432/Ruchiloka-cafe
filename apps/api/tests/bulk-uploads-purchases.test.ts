@@ -127,7 +127,7 @@ describe('Excel/CSV Bulk Stock Uploads & Supplier Purchase Goods Receipts', () =
     expect(row1.proposedHealth).toBe('CRITICAL');
   });
 
-  it('rejects malformed XLSX workbooks and legacy .xls binary files', async () => {
+  it('rejects non-spreadsheet files with a specific, honest reason', async () => {
     await expect(
       previewBulkInventoryUpload({
         actor: OWNER_ACTOR,
@@ -138,19 +138,33 @@ describe('Excel/CSV Bulk Stock Uploads & Supplier Purchase Goods Receipts', () =
           size: 27,
         } as Express.Multer.File,
       })
-    ).rejects.toMatchObject({ status: 400, code: 'MALFORMED_EXCEL_FILE' });
+    ).rejects.toMatchObject({ status: 400, code: 'MALFORMED_SPREADSHEET' });
+
+    const damagedOle = Buffer.alloc(512);
+    Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(damagedOle);
+    await expect(
+      previewBulkInventoryUpload({
+        actor: OWNER_ACTOR,
+        uploadMode: BulkUploadMode.ADDITION,
+        file: {
+          originalname: 'legacy-damaged.xls',
+          buffer: damagedOle,
+          size: damagedOle.length,
+        } as Express.Multer.File,
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'UNREADABLE_LEGACY_XLS' });
 
     await expect(
       previewBulkInventoryUpload({
         actor: OWNER_ACTOR,
         uploadMode: BulkUploadMode.ADDITION,
         file: {
-          originalname: 'legacy.xls',
-          buffer: Buffer.from('dummy'),
-          size: 5,
+          originalname: 'protected.xlsx',
+          buffer: damagedOle,
+          size: damagedOle.length,
         } as Express.Multer.File,
       })
-    ).rejects.toMatchObject({ status: 400, code: 'UNSUPPORTED_XLS_BINARY' });
+    ).rejects.toMatchObject({ status: 400, code: 'ENCRYPTED_WORKBOOK' });
   });
 
   it('prevents duplicate upload confirmation of identical previously applied files', async () => {

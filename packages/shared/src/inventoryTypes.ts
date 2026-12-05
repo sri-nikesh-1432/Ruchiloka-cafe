@@ -284,8 +284,10 @@ export interface ImportSheetPreviewDto {
 
 export interface WorkbookAnalysisDto {
   fileName: string;
-  format: 'xlsx' | 'csv';
+  format: 'xlsx' | 'xls' | 'csv';
   sheets: ImportSheetPreviewDto[];
+  /** The sheet that looks most like a product stock list, chosen automatically. */
+  recommendedSheetName: string | null;
   warnings: string[];
 }
 

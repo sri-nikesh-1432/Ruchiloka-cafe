@@ -1,4 +1,4 @@
-import type ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
 import {
   type ImportColumnSuggestionDto,
   type ImportSheetPreviewDto,
@@ -16,7 +16,7 @@ const HEADER_SCAN_ROW_LIMIT = 20;
 export type SpreadsheetMatrix = string[][];
 
 interface ReadWorkbookResult {
-  format: 'xlsx' | 'csv';
+  format: 'xlsx' | 'xls' | 'csv';
   fileName: string;
   sheets: Array<{ name: string; matrix: SpreadsheetMatrix }>;
   warnings: string[];
@@ -466,20 +466,146 @@ export function detectHeaderRow(matrix: SpreadsheetMatrix): HeaderDetectionResul
   };
 }
 
-function extractCellText(val: ExcelJS.CellValue): string {
-  if (val === null || val === undefined) return '';
-  if (val instanceof Date) {
-    return Number.isNaN(val.getTime()) ? '' : val.toISOString().slice(0, 10);
-  }
-  if (typeof val === 'object') {
-    if ('result' in val && val.result !== undefined) return String(val.result).trim();
-    if ('text' in val && typeof val.text === 'string') return val.text.trim();
-    if ('richText' in val && Array.isArray(val.richText)) {
-      return val.richText.map((part) => part.text).join('').trim();
+/**
+ * Decodes spreadsheet text from buffers produced by common desktop tools:
+ * UTF-8 (with or without BOM), UTF-16LE/BE with BOM (Excel “Unicode Text”)
+ * and anything else as UTF-8.
+ */
+function decodeSpreadsheetText(buffer: Buffer): string {
+  if (buffer.length >= 2) {
+    if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+      return buffer.subarray(2).toString('utf16le');
     }
-    if ('error' in val) return '';
+    if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+      const swapped = Buffer.from(buffer.subarray(2));
+      swapped.swap16();
+      return swapped.toString('utf16le');
+    }
   }
-  return String(val).trim();
+  if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    return buffer.subarray(3).toString('utf8');
+  }
+  return buffer.toString('utf8');
+}
+
+function cellValueToText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString().slice(0, 10);
+  }
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  return String(value).trim();
+}
+
+/**
+ * Converts a SheetJS worksheet into a plain text matrix, capped so a workbook
+ * with formatting painted across thousands of empty rows cannot exhaust memory.
+ */
+function matrixFromWorksheet(sheet: XLSX.WorkSheet): SpreadsheetMatrix {
+  if (!sheet['!ref']) return [];
+
+  let range: XLSX.Range;
+  try {
+    range = XLSX.utils.decode_range(sheet['!ref']);
+  } catch {
+    return [];
+  }
+
+  const cappedRange: XLSX.Range = {
+    s: range.s,
+    e: {
+      r: Math.min(range.e.r, range.s.r + MAX_IMPORT_ROWS + HEADER_SCAN_ROW_LIMIT - 1),
+      c: Math.min(range.e.c, range.s.c + MAX_IMPORT_COLUMNS - 1),
+    },
+  };
+
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    raw: false,
+    defval: '',
+    blankrows: true,
+    range: XLSX.utils.encode_range(cappedRange),
+  });
+
+  const matrix = rows.map((row) => {
+    const cells: string[] = [];
+    const width = Array.isArray(row) ? row.length : 0;
+    for (let c = 0; c < width; c += 1) cells.push(cellValueToText(row[c]));
+    return cells;
+  });
+
+  return trimTrailingEmptyCells(matrix);
+}
+
+function isZipSignature(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    (buffer[2] === 0x03 || buffer[2] === 0x05 || buffer[2] === 0x07)
+  );
+}
+
+function isOleSignature(buffer: Buffer): boolean {
+  const signature = buffer.subarray(0, 8).toString('hex');
+  return signature === 'd0cf11e0a1b11ae1';
+}
+
+function looksLikeHtmlTable(buffer: Buffer): boolean {
+  const head = buffer.subarray(0, 4096).toString('utf8').toLowerCase();
+  return head.includes('<table') || (head.includes('<html') && head.includes('<tr'));
+}
+
+/** Some very old .xls files are raw BIFF streams rather than OLE containers. */
+function looksLikeBiffStream(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 2 &&
+    buffer[0] === 0x09 &&
+    [0x00, 0x02, 0x04, 0x08].includes(buffer[1])
+  );
+}
+
+/**
+ * Turns a parser failure into an accurate, plain-language error instead of a
+ * blanket “corrupted Excel” message.
+ */
+function unreadableSpreadsheetError(
+  fileName: string,
+  buffer: Buffer,
+  cause: unknown
+): HttpError {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  console.error(`[inventory-importer] Could not read ${ext || 'unknown'} file “${fileName}”`, cause);
+
+  if (isOleSignature(buffer)) {
+    if (ext === 'xlsx' || ext === 'xlsm') {
+      return new HttpError(
+        400,
+        'This workbook is password-protected or encrypted. Open it, remove the password, then upload the saved copy — or export it as CSV.',
+        'ENCRYPTED_WORKBOOK'
+      );
+    }
+    return new HttpError(
+      400,
+      'This legacy .xls file could not be read. It may be damaged or password-protected. Re-save it as .xlsx or .csv from Excel and upload that instead.',
+      'UNREADABLE_LEGACY_XLS'
+    );
+  }
+
+  if (isZipSignature(buffer)) {
+    return new HttpError(
+      400,
+      'This Excel file has a valid file structure but its contents could not be read. Re-save it from Excel as .xlsx, or export it as .csv, and upload the new file.',
+      'XLSX_STRUCTURE_UNREADABLE'
+    );
+  }
+
+  return new HttpError(
+    400,
+    'This file does not contain a readable spreadsheet table. It may be damaged, or saved as HTML/XML or another non-spreadsheet format. Save it as .xlsx or .csv and upload it again.',
+    'MALFORMED_SPREADSHEET'
+  );
 }
 
 function detectCsvDelimiter(text: string): string {
@@ -561,32 +687,20 @@ function trimTrailingEmptyCells(matrix: SpreadsheetMatrix): SpreadsheetMatrix {
   });
 }
 
-async function getExcelJS() {
-  const mod = await import('exceljs');
-  return mod.default ?? mod;
-}
-
 export async function readSpreadsheet(fileName: string, buffer: Buffer): Promise<ReadWorkbookResult> {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
   const warnings: string[] = [];
 
-  if (ext === 'xls') {
+  if (!['xlsx', 'xls', 'xlsm', 'csv', 'txt', 'tsv'].includes(ext)) {
     throw new HttpError(
       400,
-      'Legacy binary .xls format is rejected for security. Please save your sheet as .xlsx or .csv and re-upload.',
-      'UNSUPPORTED_XLS_BINARY'
-    );
-  }
-  if (!['xlsx', 'xlsm', 'csv', 'txt', 'tsv'].includes(ext)) {
-    throw new HttpError(
-      400,
-      'Only .xlsx Excel workbooks and .csv spreadsheets are supported.',
+      'Upload an Excel workbook (.xlsx or .xls) or a .csv file.',
       'INVALID_BULK_FILE_TYPE'
     );
   }
 
   if (ext === 'csv' || ext === 'txt' || ext === 'tsv') {
-    const text = buffer.toString('utf8');
+    const text = decodeSpreadsheetText(buffer);
     if (!text.trim()) {
       throw new HttpError(400, 'The uploaded CSV file is empty.', 'EMPTY_SHEET');
     }
@@ -608,54 +722,103 @@ export async function readSpreadsheet(fileName: string, buffer: Buffer): Promise
     };
   }
 
-  const Excel = await getExcelJS();
-  const workbook = new Excel.Workbook();
-  try {
-    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-  } catch {
-    throw new HttpError(
-      400,
-      'Unable to read Excel file. The .xlsx file may be corrupted or password-protected.',
-      'MALFORMED_EXCEL_FILE'
+  const hasKnownSignature =
+    isZipSignature(buffer) ||
+    isOleSignature(buffer) ||
+    looksLikeHtmlTable(buffer) ||
+    looksLikeBiffStream(buffer);
+  if (!hasKnownSignature) {
+    throw unreadableSpreadsheetError(
+      fileName,
+      buffer,
+      new Error('Unrecognised spreadsheet signature')
     );
+  }
+
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, {
+      type: 'buffer',
+      cellDates: true,
+      cellNF: false,
+      cellFormula: false,
+      sheetStubs: false,
+    });
+  } catch (error) {
+    throw unreadableSpreadsheetError(fileName, buffer, error);
+  }
+
+  if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+    throw new HttpError(400, 'This workbook contains no worksheets.', 'EMPTY_SHEET');
   }
 
   if (ext === 'xlsm') {
     warnings.push('Macro content was ignored. Only cell values from this workbook are read.');
   }
 
-  const worksheets = workbook.worksheets.slice(0, MAX_IMPORT_SHEETS);
-  if (workbook.worksheets.length > MAX_IMPORT_SHEETS) {
+  const sheetNames = workbook.SheetNames.slice(0, MAX_IMPORT_SHEETS);
+  if (workbook.SheetNames.length > MAX_IMPORT_SHEETS) {
     warnings.push(`Only the first ${MAX_IMPORT_SHEETS} sheets were read.`);
   }
-  if (worksheets.length === 0) {
-    throw new HttpError(400, 'This workbook contains no worksheets.', 'EMPTY_SHEET');
-  }
 
-  const sheets = worksheets.map((sheet) => {
-    const columnCount = Math.min(Math.max(sheet.columnCount, 1), MAX_IMPORT_COLUMNS);
-    const rowCount = Math.min(sheet.rowCount, MAX_IMPORT_ROWS + HEADER_SCAN_ROW_LIMIT);
-    const matrix: SpreadsheetMatrix = [];
-    for (let r = 1; r <= rowCount; r++) {
-      const row = sheet.getRow(r);
-      const cells: string[] = [];
-      for (let c = 1; c <= columnCount; c++) cells.push(extractCellText(row.getCell(c).value));
-      matrix.push(cells);
-    }
-    return { name: sheet.name, matrix: trimTrailingEmptyCells(matrix) };
-  });
+  const sheets = sheetNames.map((name) => ({
+    name,
+    matrix: matrixFromWorksheet(workbook.Sheets[name]),
+  }));
 
+  let hasTruncatedSheet = false;
   for (const sheet of sheets) {
+    const ref = workbook.Sheets[sheet.name]['!ref'];
+    if (ref) {
+      try {
+        const range = XLSX.utils.decode_range(ref);
+        if (range.e.c - range.s.c + 1 > MAX_IMPORT_COLUMNS || range.e.r - range.s.r + 1 > MAX_IMPORT_ROWS + HEADER_SCAN_ROW_LIMIT) {
+          hasTruncatedSheet = true;
+        }
+      } catch {
+        // Ignore malformed range metadata; the capped matrix is still usable.
+      }
+    }
     if (sheet.matrix.length === 0) {
       warnings.push(`Sheet “${sheet.name}” is empty and was skipped.`);
     }
+  }
+  if (hasTruncatedSheet) {
+    warnings.push(
+      `Only the first ${MAX_IMPORT_ROWS} product rows and ${MAX_IMPORT_COLUMNS} columns were read from this workbook.`
+    );
   }
 
   if (sheets.every((sheet) => sheet.matrix.length === 0)) {
     throw new HttpError(400, 'The workbook contains no readable rows.', 'EMPTY_SHEET');
   }
 
-  return { format: 'xlsx', fileName, sheets, warnings };
+  return { format: ext === 'xls' ? 'xls' : 'xlsx', fileName, sheets, warnings };
+}
+
+/**
+ * Scores how much a sheet looks like a product stock list. A cover sheet with
+ * one text cell scores low; a sheet with product name + quantity + price wins.
+ */
+function sheetRelevance(matrix: SpreadsheetMatrix): number {
+  const detection = detectHeaderRow(matrix);
+  if (!detection.headers.length) return -1;
+
+  const fields = new Set(
+    suggestColumnMappings(detection.headers)
+      .filter((suggestion) => suggestion.field !== 'ignore')
+      .map((suggestion) => suggestion.field)
+  );
+
+  let score = detection.matchedLabels * 2;
+  if (fields.has('name')) score += 5;
+  if (fields.has('sku')) score += 3;
+  if (fields.has('barcode')) score += 1;
+  if (fields.has('quantity')) score += 5;
+  if (fields.has('purchasePrice') || fields.has('sellingPrice')) score += 2;
+  if (fields.has('companyName') || fields.has('brandName')) score += 1;
+  if (fields.has('category') || fields.has('unit')) score += 1;
+  return score;
 }
 
 function buildSheetPreview(name: string, matrix: SpreadsheetMatrix): ImportSheetPreviewDto {
@@ -685,9 +848,10 @@ function buildSheetPreview(name: string, matrix: SpreadsheetMatrix): ImportSheet
 
 export async function analyzeWorkbook(fileName: string, buffer: Buffer): Promise<WorkbookAnalysisDto> {
   const workbook = await readSpreadsheet(fileName, buffer);
-  const sheets = workbook.sheets
-    .filter((sheet) => sheet.matrix.some((row) => row.some((cell) => cell.trim() !== '')))
-    .map((sheet) => buildSheetPreview(sheet.name, sheet.matrix));
+  const readable = workbook.sheets.filter((sheet) =>
+    sheet.matrix.some((row) => row.some((cell) => cell.trim() !== ''))
+  );
+  const sheets = readable.map((sheet) => buildSheetPreview(sheet.name, sheet.matrix));
 
   if (sheets.length === 0) {
     throw new HttpError(400, 'The workbook contains no readable rows.', 'EMPTY_SHEET');
@@ -700,16 +864,27 @@ export async function analyzeWorkbook(fileName: string, buffer: Buffer): Promise
     }
   }
 
+  let recommended = readable[0]?.name ?? null;
+  let bestScore = -Infinity;
+  for (const sheet of readable) {
+    const score = sheetRelevance(sheet.matrix);
+    if (score > bestScore) {
+      bestScore = score;
+      recommended = sheet.name;
+    }
+  }
+
   return {
     fileName,
     format: workbook.format,
     sheets,
+    recommendedSheetName: recommended,
     warnings,
   };
 }
 
 export interface PreparedImport {
-  format: 'xlsx' | 'csv';
+  format: 'xlsx' | 'xls' | 'csv';
   sheetName: string;
   headerRowIndex: number;
   headers: string[];
@@ -789,6 +964,16 @@ export async function prepareImport(
   }
 
   let sheet = nonEmptySheets[0];
+  if (!options.sheetName) {
+    let bestScore = -Infinity;
+    for (const candidate of nonEmptySheets) {
+      const score = sheetRelevance(candidate.matrix);
+      if (score > bestScore) {
+        bestScore = score;
+        sheet = candidate;
+      }
+    }
+  }
   if (options.sheetName) {
     const requested = nonEmptySheets.find((candidate) => candidate.name === options.sheetName);
     if (!requested) {
@@ -888,7 +1073,7 @@ export async function prepareImport(
   }
   if (nonEmptySheets.length > 1 && !options.sheetName) {
     warnings.push(
-      `This workbook has ${nonEmptySheets.length} sheets; the first sheet “${sheet.name}” was used. Pick another sheet if the stock list lives elsewhere.`
+      `This workbook has ${nonEmptySheets.length} sheets; “${sheet.name}” looked most like the stock list and was used. Pick another sheet if the products live elsewhere.`
     );
   }
 
@@ -896,6 +1081,7 @@ export async function prepareImport(
     fileName,
     format: workbook.format,
     sheets: nonEmptySheets.map((candidate) => buildSheetPreview(candidate.name, candidate.matrix)),
+    recommendedSheetName: sheet.name,
     warnings,
   };
 

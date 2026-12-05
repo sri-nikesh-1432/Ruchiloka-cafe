@@ -190,14 +190,17 @@ export function BulkUploadView() {
     try {
       const result = await api.inventory.inspectBulkUpload(file);
       setAnalysis(result);
-      const firstSheet = result.sheets[0];
-      setSheetName(firstSheet?.name ?? null);
-      setHeaderRowIndex(firstSheet?.headerRowIndex ?? null);
-      setColumnFields(firstSheet ? mappingFromSuggestions(firstSheet.suggestions) : {});
+      const recommendedSheet =
+        result.sheets.find((sheet) => sheet.name === result.recommendedSheetName) ?? result.sheets[0];
+      setSheetName(recommendedSheet?.name ?? null);
+      setHeaderRowIndex(recommendedSheet?.headerRowIndex ?? null);
+      setColumnFields(
+        recommendedSheet ? mappingFromSuggestions(recommendedSheet.suggestions) : {}
+      );
       setStage('MAP');
       pushToast({
         title: `Detected ${result.sheets.length} sheet${result.sheets.length === 1 ? '' : 's'} in ${file.name}`,
-        description: 'Confirm the sheet, header row and column meanings before building the preview.',
+        description: `Using “${recommendedSheet?.name ?? 'first sheet'}”. Confirm the header row and column meanings before building the preview.`,
         tone: 'accent',
       });
     } catch (err) {
@@ -373,7 +376,7 @@ export function BulkUploadView() {
             {selectedFile ? selectedFile.name : 'Drop your inventory spreadsheet here'}
           </span>
           <span className="max-w-lg text-xs leading-relaxed text-coffee-muted">
-            .xlsx or .csv — up to 2,500 product rows. Column names do not have to match our sample:
+            .xlsx, .xls or .csv — up to 2,500 product rows. Column names do not have to match our sample:
             the importer recognises common supplier layouts and lets you correct any column it is
             unsure about.
           </span>
@@ -382,7 +385,7 @@ export function BulkUploadView() {
           </span>
           <input
             type="file"
-            accept=".xlsx,.csv"
+            accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
