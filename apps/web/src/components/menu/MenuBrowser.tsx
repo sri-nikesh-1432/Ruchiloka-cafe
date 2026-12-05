@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Clock, Search, SlidersHorizontal, Utensils } from 'lucide-react';
+import { ArrowRight, Clock, Printer, Search, SlidersHorizontal, Utensils } from 'lucide-react';
 import {
   MENU_CATEGORY_META,
   getCategoryServiceStatus,
@@ -95,7 +95,7 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
   }, [items, searchQuery, vegOnly, availableOnly]);
 
   return (
-    <PageTransitionWrapper className="pt-32 pb-24">
+    <PageTransitionWrapper className="pt-32 pb-24 print-reset-pad">
       {/* Editorial Header */}
       <section className="border-b border-beige-border bg-beige-soft py-12 sm:py-16">
         <div className="editorial-container">
@@ -112,30 +112,41 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
               </p>
             </div>
 
-            {serviceStatus && (
-              <div className="inline-flex flex-col rounded-2xl border border-beige-border bg-ivory px-5 py-4 shadow-sm">
-                <div className="flex items-center gap-2.5">
-                  <Clock className="h-4 w-4 text-cognac" />
-                  <span className="font-mono text-sm font-bold text-dark-brown">
-                    {serviceStatus.displayHours} IST
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
-                      serviceStatus.isOpen
-                        ? 'bg-sky-blue-soft text-sky-blue-deep'
-                        : 'bg-beige text-coffee-muted'
-                    }`}
-                  >
-                    {serviceStatus.statusText}
-                  </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="no-print liquid-glass-pill inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-dark-brown transition-colors hover:border-cognac hover:text-cognac"
+              >
+                <Printer className="h-3.5 w-3.5 text-cognac" />
+                <span>Print Menu</span>
+              </button>
+
+              {serviceStatus && (
+                <div className="inline-flex flex-col rounded-2xl border border-beige-border bg-ivory px-5 py-4 shadow-sm">
+                  <div className="flex items-center gap-2.5">
+                    <Clock className="h-4 w-4 text-cognac" />
+                    <span className="font-mono text-sm font-bold text-dark-brown">
+                      {serviceStatus.displayHours} IST
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                        serviceStatus.isOpen
+                          ? 'bg-sky-blue-soft text-sky-blue-deep'
+                          : 'bg-beige text-coffee-muted'
+                      }`}
+                    >
+                      {serviceStatus.statusText}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-coffee-muted">{serviceStatus.nextChangeText}</p>
                 </div>
-                <p className="mt-1 text-xs text-coffee-muted">{serviceStatus.nextChangeText}</p>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Real Route Category Navigation Tabs */}
-          <nav aria-label="Menu categories" className="mt-8 flex flex-wrap gap-2.5">
+          <nav aria-label="Menu categories" className="no-print mt-8 flex flex-wrap gap-2.5">
             {CATEGORY_TABS.map((tab) => {
               const isActive = activeCategory === tab.slug;
               return (
@@ -158,7 +169,7 @@ export function MenuBrowser({ activeCategory = 'all' }: MenuBrowserProps) {
 
       {/* Filter & Search Toolbar */}
       <section className="editorial-container pt-8">
-        <div className="flex flex-col gap-4 rounded-3xl border border-beige-border bg-ivory p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="no-print glass-panel flex flex-col gap-4 rounded-3xl p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1 max-w-md">
             <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-coffee-soft" />
             <input

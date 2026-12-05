@@ -87,7 +87,7 @@ export function MenuItemModal({ item, onClose }: MenuItemModalProps) {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.97 }}
           transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
-          className="relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-beige-border bg-cream shadow-modal"
+          className="glass-modal relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl"
         >
           {/* Hero photo */}
           <div className="relative h-56 sm:h-64 shrink-0 overflow-hidden bg-beige">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   motion,
   useReducedMotion,
@@ -10,6 +10,22 @@ import {
   type HTMLMotionProps,
   type Variants,
 } from 'framer-motion';
+
+/**
+ * Hydration-safe reduced-motion hook: returns `false` on SSR & initial client hydration
+ * so Framer Motion static-exported DOM never diverges (avoiding React #418), then
+ * immediately syncs to the user's `prefers-reduced-motion` media preference after mount.
+ */
+export function useSafeReducedMotion(): boolean {
+  const prefersReduced = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  return mounted && Boolean(prefersReduced);
+}
 
 export const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -115,7 +131,7 @@ export const MOTION_VARIANTS: Record<string, Variants> = {
 };
 
 export function ScrollProgressBar({ className = '' }: { className?: string }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 180,
@@ -143,7 +159,7 @@ export function PageTransitionWrapper({
   children: React.ReactNode;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -174,7 +190,7 @@ export function EditorialReveal({
   className = '',
   ...rest
 }: EditorialRevealProps) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -205,7 +221,7 @@ export function SlideReveal({
   delay?: number;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -237,7 +253,7 @@ export function TextReveal({
   immediate?: boolean;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <span className={`inline-block ${className}`}>{children}</span>;
@@ -275,7 +291,7 @@ export function ImageMaskReveal({
   roundedClass?: string;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={`${roundedClass} overflow-hidden ${className}`}>{children}</div>;
@@ -321,7 +337,7 @@ export function BorderDrawReveal({
   delay?: number;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -349,7 +365,7 @@ export function StaggerContainer({
   className?: string;
   staggerDelay?: number;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -382,7 +398,7 @@ export function StaggerItem({
   children: React.ReactNode;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -415,7 +431,7 @@ export function ParallaxFrame({
   offset?: number;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const { scrollYProgress } = useScroll({
     target: ref,
     offset: ['start end', 'end start'],
@@ -446,7 +462,7 @@ export function SubtleFloat({
   amplitude?: number;
   duration?: number;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -474,7 +490,7 @@ export function PourScrollRibbon({
   targetRef: React.RefObject<HTMLElement | null>;
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const { scrollYProgress } = useScroll({
     target: targetRef,
     offset: ['start center', 'end center'],
@@ -505,17 +521,20 @@ export function PourScrollRibbon({
 }
 
 /**
- * SilkPageReveal — Soft fabric-like veil unveil for brand storytelling pages (About),
- * keeping typography crisp and accessible immediately without blocking pointer events.
+ * SilkPageReveal — Soft billowing ivory/champagne SVG silk ribbon & fabric shadow unveil
+ * for brand storytelling (/about), keeping underlying text crisp & accessible immediately.
  */
 export function SilkPageReveal({
   children,
   className = '',
+  delay = 0,
 }: {
   children: React.ReactNode;
   className?: string;
+  delay?: number;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
+  const gradientId = React.useId();
 
   if (prefersReduced) {
     return <div className={className}>{children}</div>;
@@ -524,37 +543,55 @@ export function SilkPageReveal({
   return (
     <div className={`relative overflow-hidden ${className}`}>
       <motion.div
-        initial={{ opacity: 0.92, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.72, ease: EDITORIAL_EASE }}
+        initial={{ opacity: 0.9, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.78, delay, ease: EDITORIAL_EASE }}
       >
         {children}
       </motion.div>
       <motion.div
         aria-hidden="true"
-        initial={{ x: '-10%', opacity: 0.52 }}
-        animate={{ x: '115%', opacity: 0 }}
-        transition={{ duration: 1.05, ease: EDITORIAL_EASE }}
-        className="pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-ivory/65 to-transparent"
-      />
+        initial={{ x: '-22%', opacity: 0.65 }}
+        whileInView={{ x: '115%', opacity: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 1.15, delay, ease: EDITORIAL_EASE }}
+        className="pointer-events-none absolute inset-y-0 left-0 w-3/4 will-change-transform"
+      >
+        <svg viewBox="0 0 400 400" preserveAspectRatio="none" className="h-full w-full">
+          <defs>
+            <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="rgba(255, 252, 246, 0)" />
+              <stop offset="42%" stopColor="rgba(248, 244, 236, 0.72)" />
+              <stop offset="56%" stopColor="rgba(241, 232, 218, 0.85)" />
+              <stop offset="72%" stopColor="rgba(182, 154, 104, 0.16)" />
+              <stop offset="100%" stopColor="rgba(255, 252, 246, 0)" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M40,0 C110,120 10,260 95,400 L355,400 C275,260 375,120 305,0 Z"
+            fill={`url(#${gradientId})`}
+          />
+        </svg>
+      </motion.div>
     </div>
   );
 }
 
 /**
- * PondRippleSurface — Emits one lightweight radial water-ripple from the user's
- * click/tap coordinates without layout shift, continuous idle loops, or obscured text.
+ * PondRippleSurface — Emits concentric dual-ring watercolor ripple from the user's
+ * exact pointer/tap coordinates (never continuous, zero layout shift, accessible fallback).
  */
 export function PondRippleSurface({
   children,
   className = '',
-  rippleColor = 'rgba(182, 154, 104, 0.34)',
+  rippleColor = 'rgba(180, 98, 51, 0.36)',
 }: {
   children: React.ReactNode;
   className?: string;
   rippleColor?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const [ripple, setRipple] = React.useState<{ id: number; x: number; y: number; size: number } | null>(null);
 
   const triggerRipple = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -562,7 +599,7 @@ export function PondRippleSurface({
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX > 0 ? e.clientX - rect.left : rect.width / 2;
     const y = e.clientY > 0 ? e.clientY - rect.top : rect.height / 2;
-    const size = Math.max(rect.width, rect.height) * 1.45;
+    const size = Math.max(rect.width, rect.height) * 1.5;
     setRipple({ id: Date.now(), x, y, size });
   };
 
@@ -573,19 +610,33 @@ export function PondRippleSurface({
     >
       {children}
       {ripple && (
-        <span
-          key={ripple.id}
-          aria-hidden="true"
-          onAnimationEnd={() => setRipple((curr) => (curr?.id === ripple.id ? null : curr))}
-          className="pond-ripple-ring pointer-events-none absolute rounded-full"
-          style={{
-            left: ripple.x,
-            top: ripple.y,
-            width: ripple.size,
-            height: ripple.size,
-            background: `radial-gradient(circle, ${rippleColor} 0%, transparent 68%)`,
-          }}
-        />
+        <React.Fragment key={ripple.id}>
+          <span
+            aria-hidden="true"
+            onAnimationEnd={() => setRipple((curr) => (curr?.id === ripple.id ? null : curr))}
+            className="pond-ripple-ring pointer-events-none absolute z-20 rounded-full"
+            style={{
+              left: ripple.x,
+              top: ripple.y,
+              width: ripple.size,
+              height: ripple.size,
+              border: '1.5px solid rgba(255, 252, 246, 0.72)',
+              background: `radial-gradient(circle, ${rippleColor} 0%, rgba(182, 154, 104, 0.14) 48%, transparent 72%)`,
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className="pond-ripple-ring pointer-events-none absolute z-20 rounded-full"
+            style={{
+              left: ripple.x,
+              top: ripple.y,
+              width: ripple.size * 0.65,
+              height: ripple.size * 0.65,
+              animationDelay: '75ms',
+              border: '1px solid rgba(182, 154, 104, 0.65)',
+            }}
+          />
+        </React.Fragment>
       )}
     </div>
   );

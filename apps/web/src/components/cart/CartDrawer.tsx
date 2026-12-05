@@ -37,7 +37,7 @@ export function CartDrawer() {
             exit={{ x: '100%' }}
             transition={{ duration: 0.35, ease: EDITORIAL_EASE }}
             aria-label="Your Café Tray"
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-beige-border bg-cream shadow-modal"
+            className="glass-modal fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-beige-border"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-beige-border px-6 py-5 bg-ivory">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Camera,
@@ -66,13 +66,32 @@ export function GalleryView() {
     };
   }, []);
 
+  const rippleTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rippleTimerRef.current) window.clearTimeout(rippleTimerRef.current);
+    };
+  }, []);
+
   const openLightbox = useCallback(
     (photoId: string) => {
       const idx = photos.findIndex((p) => p.id === photoId);
-      if (idx >= 0) {
+      if (idx < 0) return;
+      if (rippleTimerRef.current) window.clearTimeout(rippleTimerRef.current);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) {
         setZoomed(false);
         setLightboxIndex(idx);
+        return;
       }
+      // Allow concentric watercolor Pond Ripple to visibly blossom before lightbox opens
+      rippleTimerRef.current = window.setTimeout(() => {
+        setZoomed(false);
+        setLightboxIndex(idx);
+      }, 150);
     },
     [photos]
   );
@@ -188,7 +207,7 @@ export function GalleryView() {
             </h2>
           </div>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:pb-6">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:pb-8 items-start">
             {photos.map((photo, idx) => {
               const isBroken = Boolean(failedImages[photo.id]);
               return (
@@ -196,7 +215,7 @@ export function GalleryView() {
                   key={photo.id}
                   delay={Math.min((idx % 3) * 0.08, 0.24)}
                   yOffset={22}
-                  className={idx % 3 === 1 ? 'lg:translate-y-4' : idx % 3 === 2 ? 'lg:translate-y-2' : ''}
+                  className={idx % 3 === 1 ? 'lg:mt-7' : idx % 3 === 2 ? 'lg:mt-3' : ''}
                 >
                   <article
                     className="group flex h-full flex-col overflow-hidden rounded-3xl border border-beige-border bg-ivory shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-cognac/60 hover:shadow-editorial"

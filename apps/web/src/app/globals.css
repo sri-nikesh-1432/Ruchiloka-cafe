@@ -227,3 +227,23 @@ body {
     animation: brassGlowBreath 2.8s ease-in-out infinite;
   }
 }
+
+/* Clean high-contrast Print Sheet rules for Printable Café Menu */
+@media print {
+  header,
+  footer,
+  [role='dialog'],
+  .no-print {
+    display: none !important;
+  }
+
+  body,
+  html {
+    background: #ffffff !important;
+    color: #24160e !important;
+  }
+
+  .print-reset-pad {
+    padding-top: 0 !important;
+  }
+}

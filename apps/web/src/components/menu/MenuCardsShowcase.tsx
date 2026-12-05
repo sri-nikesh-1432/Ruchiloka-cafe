@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   BookOpen,
   ChevronLeft,
@@ -16,6 +16,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import type { MenuCategorySlug } from '@ruchiloka/shared';
+import { useSafeReducedMotion } from '@/components/motion/MotionPrimitives';
 import {
   LotusMandalaWatermark,
   ToranBorderStrip,
@@ -97,7 +98,7 @@ export function MenuCardsShowcase({
   defaultCategory = 'all',
   compactHeader = false,
 }: MenuCardsShowcaseProps) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const [selectedFilter, setSelectedFilter] = useState<'all' | string>(
     defaultCategory === 'all' ? 'all' : defaultCategory
   );
@@ -262,7 +263,7 @@ export function MenuCardsShowcase({
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>Grid View</span>
+              <span>Standard Menu</span>
             </button>
             <button
               type="button"
@@ -308,8 +309,20 @@ export function MenuCardsShowcase({
                   if (e.key === 'ArrowRight' && canNext) turnBook(1);
                   else if (e.key === 'ArrowLeft' && canPrev) turnBook(-1);
                 }}
-                aria-label="Ruchiloka printed menu book spread — use left or right arrow keys to turn pages"
-                className="mt-9 rounded-[30px] border-2 border-burgundy/40 bg-gradient-to-br from-[#3B171B] via-[#542226] to-[#3B171B] p-4 sm:p-6 lg:p-8 shadow-[0_28px_68px_-20px_rgba(20,8,9,0.5)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brass"
+                onPointerDown={(e) => {
+                  (e.currentTarget as HTMLDivElement).dataset.swipeStart = String(e.clientX);
+                }}
+                onPointerUp={(e) => {
+                  const start = Number((e.currentTarget as HTMLDivElement).dataset.swipeStart || 0);
+                  const dx = e.clientX - start;
+                  if (Math.abs(dx) > 48) {
+                    if (dx < 0 && canNext) turnBook(1);
+                    else if (dx > 0 && canPrev) turnBook(-1);
+                  }
+                }}
+                aria-label="Ruchiloka printed menu book spread — swipe or use left/right arrow keys to turn pages"
+                style={{ perspective: '1800px' }}
+                className="mt-9 rounded-[30px] border-2 border-burgundy/45 bg-gradient-to-br from-[#3B171B] via-[#542226] to-[#3B171B] p-4 sm:p-6 lg:p-8 shadow-[0_28px_68px_-20px_rgba(20,8,9,0.55)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brass"
               >
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3 text-cream">
                   <div className="flex items-center gap-2 text-xs">
@@ -319,7 +332,32 @@ export function MenuCardsShowcase({
                       {rightCard ? `–${safeIdx + 2}` : ''} of {visibleCards.length}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {visibleCards.length > 2 && (
+                      <div className="hidden sm:flex items-center gap-1 mr-1">
+                        {Array.from({ length: Math.ceil(visibleCards.length / 2) }, (_, spIdx) => {
+                          const targetIdx = spIdx * 2;
+                          const active = Math.floor(safeIdx / 2) === spIdx;
+                          return (
+                            <button
+                              key={spIdx}
+                              type="button"
+                              onClick={() => {
+                                setBookDirection(targetIdx >= safeIdx ? 1 : -1);
+                                setBookIndex(targetIdx);
+                              }}
+                              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                active
+                                  ? 'bg-brass text-[#24160E] font-semibold'
+                                  : 'bg-[#2A1012]/60 text-beige/80 hover:text-white'
+                              }`}
+                            >
+                              {targetIdx + 1}–{Math.min(visibleCards.length, targetIdx + 2)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <button
                       type="button"
                       disabled={!canPrev}
@@ -343,29 +381,30 @@ export function MenuCardsShowcase({
                   </div>
                 </div>
 
-                <div className="relative overflow-hidden rounded-[22px] border border-brass/35 bg-[#F8F4EC] p-3 sm:p-5 shadow-inner">
+                <div className="relative overflow-hidden rounded-[22px] border border-brass/40 bg-[#F8F4EC] p-3 sm:p-5 shadow-[inset_0_2px_12px_rgba(36,22,14,0.14),0_6px_0_#EAE0D0,0_12px_0_#D8CCBA]">
                   {/* Central heritage spine crease on desktop 2-page spread */}
                   {rightCard && (
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none hidden md:block absolute inset-y-4 left-1/2 -translate-x-1/2 w-6 bg-gradient-to-r from-transparent via-dark-brown/15 to-transparent z-10"
+                      className="pointer-events-none hidden md:block absolute inset-y-4 left-1/2 -translate-x-1/2 w-8 bg-gradient-to-r from-transparent via-dark-brown/20 to-transparent z-10"
                     />
                   )}
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={`${selectedFilter}-${safeIdx}`}
+                      style={{ transformStyle: 'preserve-3d' }}
                       initial={
                         prefersReduced
                           ? { opacity: 0.9 }
-                          : { opacity: 0, rotateY: bookDirection * 7, x: bookDirection * 24 }
+                          : { opacity: 0.1, rotateY: bookDirection * 14, scale: 0.985 }
                       }
-                      animate={{ opacity: 1, rotateY: 0, x: 0 }}
+                      animate={{ opacity: 1, rotateY: 0, scale: 1 }}
                       exit={
                         prefersReduced
                           ? { opacity: 0 }
-                          : { opacity: 0, rotateY: bookDirection * -7, x: bookDirection * -24 }
+                          : { opacity: 0.1, rotateY: bookDirection * -14, scale: 0.985 }
                       }
-                      transition={{ duration: 0.36, ease: EDITORIAL_EASE }}
+                      transition={{ duration: 0.42, ease: EDITORIAL_EASE }}
                       className={`grid gap-5 ${rightCard ? 'md:grid-cols-2' : 'max-w-md mx-auto grid-cols-1'}`}
                     >
                       {[leftCard, rightCard].filter((c): c is OfficialMenuCard => Boolean(c)).map((card, offset) => (

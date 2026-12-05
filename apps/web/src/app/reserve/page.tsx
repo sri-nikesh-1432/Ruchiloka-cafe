@@ -31,7 +31,7 @@ type ReservationFormValues = z.infer<typeof CreateReservationSchema>;
 
 export default function ReservePage() {
   const { user, publicSettings, pushToast } = useApp();
-  const todayIst = getIstClockParts().dateIso;
+  const [todayIst, setTodayIst] = useState<string>('');
 
   const [slots, setSlots] = useState<ReservationSlotAvailabilityDto[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
@@ -50,12 +50,18 @@ export default function ReservePage() {
       customerName: '',
       customerEmail: '',
       customerPhone: '',
-      reservationDate: todayIst,
+      reservationDate: '',
       reservationTime: '',
       guestCount: 2,
       specialRequests: '',
     },
   });
+
+  useEffect(() => {
+    const iso = getIstClockParts().dateIso;
+    setTodayIst(iso);
+    setValue('reservationDate', iso);
+  }, [setValue]);
 
   useEffect(() => {
     if (user) {
@@ -247,7 +253,7 @@ export default function ReservePage() {
                       <input
                         id="reservationDate"
                         type="date"
-                        min={todayIst}
+                        min={todayIst || undefined}
                         {...register('reservationDate')}
                         className="w-full rounded-2xl border border-beige-border bg-cream py-3 pl-11 pr-4 text-sm text-dark-brown focus:border-cognac focus:outline-none"
                       />

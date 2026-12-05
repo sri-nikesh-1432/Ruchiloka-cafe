@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   Clock,
   Coffee,
@@ -36,6 +36,7 @@ import {
   StaggerContainer,
   StaggerItem,
   TextReveal,
+  useSafeReducedMotion,
 } from '@/components/motion/MotionPrimitives';
 import {
   BotanicalLeafSprig,
@@ -95,7 +96,7 @@ const SIMULATION_PRESETS = [
 const STATIC_SSR_BASELINE = new Date('2026-01-01T06:00:00.000Z');
 
 export function TimingsView({ initialWindows = DEFAULT_OPERATING_WINDOWS }: TimingsViewProps) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const [simulatedDate, setSimulatedDate] = useState<Date | null>(null);
   const [now, setNow] = useState<Date>(STATIC_SSR_BASELINE);
   const [showSimulator, setShowSimulator] = useState(false);

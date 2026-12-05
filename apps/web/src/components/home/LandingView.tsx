@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
@@ -47,6 +47,7 @@ import {
   StaggerContainer,
   StaggerItem,
   TextReveal,
+  useSafeReducedMotion,
 } from '@/components/motion/MotionPrimitives';
 import { TheatreCurtainEntrance } from './TheatreCurtainEntrance';
 import {
@@ -138,7 +139,7 @@ export function LandingView() {
   const { publicSettings } = useApp();
   const { statuses } = useLiveIstStatus(publicSettings.operatingHours);
   const landingRef = useRef<HTMLDivElement | null>(null);
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
 
   const [highlights, setHighlights] = useState<MenuItemDto[]>([]);
   const [loadingHighlights, setLoadingHighlights] = useState(true);
@@ -309,14 +310,14 @@ export function LandingView() {
     <div ref={landingRef} className="relative">
       <TheatreCurtainEntrance />
 
-      {/* Gentle vertical copper-amber coffee-pour indicator along the left margin on wide screens */}
+      {/* Gentle vertical copper-amber coffee-pour indicator visible on laptops & desktops (xl+) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none hidden 2xl:flex fixed left-5 top-36 bottom-16 z-10 flex-col items-center justify-between"
+        className="pointer-events-none hidden xl:flex fixed left-4 top-36 bottom-16 z-20 flex-col items-center justify-between"
       >
-        <span className="h-2 w-2 rounded-full border border-brass bg-ivory" />
+        <span className="h-2.5 w-2.5 rounded-full border border-brass bg-ivory shadow-xs" />
         <PourScrollRibbon targetRef={landingRef} className="my-2 flex-1" />
-        <span className="h-2 w-2 rounded-full bg-cognac/75" />
+        <span className="h-2.5 w-2.5 rounded-full bg-cognac/80" />
       </div>
 
       {/* SECTION 2: PARCHMENT & PHOTOGRAPHY HERO (calm entrance + subtle scroll parallax) */}
@@ -583,7 +584,7 @@ export function LandingView() {
                 </Link>
               </div>
               <BorderDrawReveal>
-                <div className="h-px w-full bg-beige-border" />
+                <div className="h-[2px] w-full rounded-full bg-gradient-to-r from-brass via-cognac to-terracotta/40" />
               </BorderDrawReveal>
 
               {loadingHighlights ? (

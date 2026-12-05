@@ -172,7 +172,7 @@ export function OrderingModal() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 16 }}
             transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
-            className="relative z-10 w-full max-w-2xl overflow-hidden rounded-3xl border border-beige-border bg-cream shadow-modal"
+            className="glass-modal relative z-10 w-full max-w-2xl overflow-hidden rounded-3xl"
           >
             {/* Header */}
             <div className="flex items-start justify-between border-b border-beige-border bg-ivory px-6 py-5 sm:px-8">

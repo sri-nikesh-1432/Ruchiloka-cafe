@@ -100,7 +100,8 @@ export default function AboutPage() {
         </EditorialReveal>
 
         {/* Address & Hours Strip */}
-        <EditorialReveal className="rounded-[2rem] border border-beige-border bg-beige-soft p-8 sm:p-12 grid gap-8 lg:grid-cols-12 items-center">
+        <SilkPageReveal delay={0.1}>
+          <EditorialReveal className="rounded-[2rem] border border-beige-border bg-beige-soft p-8 sm:p-12 grid gap-8 lg:grid-cols-12 items-center">
           <div className="lg:col-span-6 space-y-3">
             <span className="editorial-kicker">Visit Us</span>
             <h2 className="font-serif text-3xl font-semibold text-dark-brown">
@@ -122,7 +123,8 @@ export default function AboutPage() {
               </div>
             ))}
           </div>
-        </EditorialReveal>
+          </EditorialReveal>
+        </SilkPageReveal>
       </section>
     </PageTransitionWrapper>
   );

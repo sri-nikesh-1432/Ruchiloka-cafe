@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/components/motion/MotionPrimitives';
 import {
   BUSINESS_INFO,
   getIstClockParts,
@@ -28,7 +29,7 @@ export function ParchmentWallClock({
   className = '',
   showPlaque = true,
 }: ParchmentWallClockProps) {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useSafeReducedMotion();
   const [currentDate, setCurrentDate] = useState<Date>(simulatedDate || STATIC_SSR_BASELINE);
 
   // Update clock every second when not in simulated mode

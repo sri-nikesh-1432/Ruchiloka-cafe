@@ -63,7 +63,7 @@ export function Navbar() {
       <header
         className={`fixed inset-x-0 top-0 z-40 transition-all duration-300 ${
           overHero
-            ? 'bg-cream/85 backdrop-blur-sm text-dark-brown border-b border-beige-border/40'
+            ? 'bg-cream/65 backdrop-blur-sm text-dark-brown border-b border-beige-border/45'
             : 'liquid-glass-nav text-dark-brown'
         }`}
       >
