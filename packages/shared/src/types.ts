@@ -197,11 +197,24 @@ export interface PublicReviewsPayloadDto {
   websiteStats: WebsiteReviewStatsDto;
 }
 
+export interface GalleryCategoryDto {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  displayOrder: number;
+  isActive: boolean;
+  photoCount?: number;
+  createdAt?: string;
+}
+
 export interface GalleryPhotoDto {
   id: string;
   slug: string;
   title: string;
-  categorySlug: GalleryCategorySlug;
+  categorySlug: GalleryCategorySlug | string;
+  categories?: GalleryCategoryDto[];
+  categoryIds?: string[];
   imageUrl: string;
   width: number;
   height: number;
@@ -222,8 +235,10 @@ export interface GalleryPhotoDto {
 export interface PublicGalleryPayloadDto {
   photos: GalleryPhotoDto[];
   categories: Array<{
-    slug: GalleryCategorySlug;
+    id?: string;
+    slug: GalleryCategorySlug | string;
     label: string;
+    description?: string | null;
     count: number;
   }>;
 }

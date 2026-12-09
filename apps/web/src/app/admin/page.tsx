@@ -41,6 +41,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUserAny, isActiveStaff } from '@/lib/auth/permissions';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 
 type AdminTab =
   | 'overview'
@@ -1570,7 +1571,7 @@ export default function AdminDashboardPage() {
                         className="h-full w-full object-cover"
                       />
                       <span className="absolute left-2.5 top-2.5 rounded-full bg-dark-brown/80 px-2.5 py-0.5 text-[10px] font-medium text-cream">
-                        {GALLERY_CATEGORY_LABELS[photo.categorySlug] ?? photo.categorySlug}
+                        {(GALLERY_CATEGORY_LABELS as Record<string, string>)[photo.categorySlug] ?? photo.categorySlug}
                       </span>
                     </div>
                     <div>
@@ -1672,10 +1673,10 @@ export default function AdminDashboardPage() {
 
       {/* Menu Editor Modal */}
       {editorOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setEditorOpen(false)}
+          ariaLabel={editingItem ? 'Edit Menu Dish' : 'Add New Menu Dish'}
         >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-beige-border bg-cream p-6 sm:p-8 shadow-modal space-y-5">
             <div className="flex items-center justify-between border-b border-beige-border pb-4">
@@ -1953,7 +1954,7 @@ export default function AdminDashboardPage() {
               </div>
             </form>
           </div>
-        </div>
+        </AdminOverlayPortal>
       )}
     </AdminShell>
   );

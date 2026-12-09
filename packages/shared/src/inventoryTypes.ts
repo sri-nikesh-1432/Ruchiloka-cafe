@@ -17,6 +17,9 @@ export interface StaffAccessProfileDto {
   roleName: string;
   isSuperAdmin: boolean;
   status: StaffStatus;
+  branchId: string | null;
+  branchSlug: string | null;
+  branchName: string | null;
   department: string | null;
   permissions: PermissionKey[];
 }
@@ -45,6 +48,9 @@ export interface StaffMemberDto {
   fullName: string;
   email: string;
   phone: string | null;
+  branchId?: string | null;
+  branchSlug?: string | null;
+  branchName?: string | null;
   department: string | null;
   notes: string | null;
   status: StaffStatus;
@@ -63,6 +69,9 @@ export interface StaffInvitationDto {
   fullName: string;
   email: string;
   phone: string | null;
+  branchId?: string | null;
+  branchSlug?: string | null;
+  branchName?: string | null;
   department: string | null;
   notes: string | null;
   roleId: string;
@@ -115,6 +124,8 @@ export interface AdjustmentReasonDto {
 
 export interface InventoryProductDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   productNumber: number;
   name: string;
   sku: string;
@@ -186,6 +197,8 @@ export interface InventoryBatchDto {
 
 export interface StockMovementDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   productId: string;
   productNumber: number;
   productName: string;
@@ -212,6 +225,8 @@ export interface StockMovementDto {
 
 export interface StockAlertDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   productId: string;
   productNumber: number;
   productName: string;
@@ -331,6 +346,8 @@ export interface BulkUploadRowPreviewDto {
 
 export interface BulkUploadRecordDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   uploadCode: string;
   fileName: string;
   uploadMode: BulkUploadMode;
@@ -356,6 +373,8 @@ export interface BulkUploadRecordDto {
 
 export interface SupplierDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   name: string;
   company: string;
   contactPerson: string | null;
@@ -419,6 +438,8 @@ export interface PurchaseReceiptDto {
 
 export interface PurchaseDto {
   id: string;
+  branchId?: string | null;
+  branchName?: string | null;
   purchaseNumber: string;
   purchaseTitle: string | null;
   supplierId: string | null;
@@ -536,6 +557,8 @@ export interface WastageBreakdownItemDto {
 
 export interface InventoryOverviewDto {
   generatedAt: string;
+  branchId?: string | null;
+  branchName?: string | null;
   kpis: {
     totalProducts: number;
     activeProducts: number;

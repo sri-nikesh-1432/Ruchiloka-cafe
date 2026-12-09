@@ -14,10 +14,11 @@
   node_bundler = "esbuild"
 
 [functions."api"]
-  external_node_modules = ["@prisma/client", ".prisma/client", "xlsx", "exceljs"]
+  external_node_modules = ["@prisma/client", ".prisma/client", "xlsx", "exceljs", "pdfkit", "qrcode"]
   included_files = [
     "node_modules/.prisma/client/**",
     "node_modules/@prisma/client/**",
+    "node_modules/pdfkit/js/data/**",
     "apps/api/prisma/schema.prisma",
     "!**/query_engine-windows.dll.node",
     "!**/libquery_engine-debian*",
@@ -37,5 +38,11 @@
 [[redirects]]
   from = "/uploads/*"
   to = "/.netlify/functions/api/uploads/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/workshop-pass/verify/*"
+  to = "/workshop-pass/verify.html"
   status = 200
   force = true

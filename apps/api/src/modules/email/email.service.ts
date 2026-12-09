@@ -26,6 +26,12 @@ export interface SendEmailResult {
   error?: string;
 }
 
+export interface EmailAttachmentPayload {
+  name: string;
+  content: Buffer;
+  contentType: string;
+}
+
 async function dispatchViaPostmark(params: {
   serverToken: string;
   from: string;
@@ -34,6 +40,7 @@ async function dispatchViaPostmark(params: {
   html: string;
   replyTo?: string;
   messageStream: string;
+  attachments?: EmailAttachmentPayload[];
 }): Promise<string | null> {
   const res = await fetch('https://api.postmarkapp.com/email', {
     method: 'POST',
@@ -49,6 +56,15 @@ async function dispatchViaPostmark(params: {
       HtmlBody: params.html,
       ...(params.replyTo ? { ReplyTo: params.replyTo } : {}),
       MessageStream: params.messageStream,
+      ...(params.attachments && params.attachments.length > 0
+        ? {
+            Attachments: params.attachments.map((att) => ({
+              Name: att.name,
+              Content: att.content.toString('base64'),
+              ContentType: att.contentType,
+            })),
+          }
+        : {}),
     }),
   });
 
@@ -72,6 +88,7 @@ export async function sendTransactionalEmail(params: {
   html: string;
   metadata?: unknown;
   replyTo?: string;
+  attachments?: EmailAttachmentPayload[];
 }): Promise<SendEmailResult> {
   const config = getConfig();
   const usePostmark = Boolean(
@@ -112,6 +129,7 @@ export async function sendTransactionalEmail(params: {
           html: params.html,
           replyTo: params.replyTo,
           messageStream: config.postmark.messageStream,
+          attachments: params.attachments,
         });
       } else if (resend && config.resend.fromEmail) {
         const result = await resend.emails.send({
@@ -120,6 +138,14 @@ export async function sendTransactionalEmail(params: {
           subject: params.subject,
           html: params.html,
           ...(params.replyTo ? { replyTo: params.replyTo } : {}),
+          ...(params.attachments && params.attachments.length > 0
+            ? {
+                attachments: params.attachments.map((att) => ({
+                  filename: att.name,
+                  content: att.content,
+                })),
+              }
+            : {}),
         });
 
         if (result.error) {

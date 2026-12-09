@@ -2,11 +2,14 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import {
+  AdminGalleryCategoryCreateSchema,
+  AdminGalleryCategoryUpdateSchema,
   AdminGalleryPhotoSchema,
   AdminMenuItemSchema,
   AdminModerateReviewSchema,
   AdminSettingsSchema,
   AdminUpdateGalleryPhotoSchema,
+  ReorderGalleryPhotosSchema,
   ReservationStatusSchema,
 } from '@ruchiloka/shared';
 import { asyncHandler, HttpError } from '../../lib/errors';
@@ -16,13 +19,19 @@ import {
   requireStaffAuth,
 } from '../../middleware/auth';
 import { validateBody } from '../../middleware/validate';
+import { storeMediaObject } from '../../lib/storage/storageProvider';
 import { storeUploadedImage } from '../../lib/uploads';
 import { recordAuditLog } from '../audit/audit.service';
 import { getAdminSettings } from '../settings/settings.service';
 import {
+  createAdminGalleryCategory,
   createAdminGalleryPhoto,
+  deleteAdminGalleryCategory,
   deleteAdminGalleryPhoto,
+  listAdminGalleryCategories,
   listAdminGalleryPhotos,
+  reorderGalleryPhotos,
+  updateAdminGalleryCategory,
   updateAdminGalleryPhoto,
 } from '../gallery/gallery.service';
 import {
@@ -340,6 +349,79 @@ adminRouter.post(
   })
 );
 
+adminRouter.get(
+  '/gallery/categories',
+  requirePermission('cafe.gallery.manage'),
+  asyncHandler(async (_req, res) => {
+    const categories = await listAdminGalleryCategories();
+    res.json({ success: true, data: categories });
+  })
+);
+
+adminRouter.post(
+  '/gallery/categories',
+  requirePermission('cafe.gallery.manage'),
+  validateBody(AdminGalleryCategoryCreateSchema),
+  asyncHandler(async (req, res) => {
+    const created = await createAdminGalleryCategory({
+      input: req.body,
+      actor: req.currentUser!,
+      ipAddress: req.ip,
+    });
+    res.status(201).json({ success: true, data: created });
+  })
+);
+
+adminRouter.patch(
+  '/gallery/categories/:id',
+  requirePermission('cafe.gallery.manage'),
+  validateBody(AdminGalleryCategoryUpdateSchema),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!z.string().uuid().safeParse(id).success) {
+      throw new HttpError(400, 'Invalid gallery category ID.', 'INVALID_ID');
+    }
+    const updated = await updateAdminGalleryCategory({
+      id,
+      input: req.body,
+      actor: req.currentUser!,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: updated });
+  })
+);
+
+adminRouter.delete(
+  '/gallery/categories/:id',
+  requirePermission('cafe.gallery.manage'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!z.string().uuid().safeParse(id).success) {
+      throw new HttpError(400, 'Invalid gallery category ID.', 'INVALID_ID');
+    }
+    const result = await deleteAdminGalleryCategory({
+      id,
+      actor: req.currentUser!,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: result });
+  })
+);
+
+adminRouter.post(
+  '/gallery/reorder',
+  requirePermission('cafe.gallery.manage'),
+  validateBody(ReorderGalleryPhotosSchema),
+  asyncHandler(async (req, res) => {
+    const result = await reorderGalleryPhotos({
+      ids: req.body.ids,
+      actor: req.currentUser!,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data: result });
+  })
+);
+
 adminRouter.post(
   '/gallery/upload-image',
   requirePermission('cafe.gallery.manage'),
@@ -349,12 +431,12 @@ adminRouter.post(
       throw new HttpError(400, 'No image file provided.', 'MISSING_FILE');
     }
 
-    const uploaded = await storeUploadedImage({
-      file: req.file,
+    const uploaded = await storeMediaObject({
+      buffer: req.file.buffer,
+      mimetype: req.file.mimetype,
       folder: 'ruchiloka/gallery',
       prefix: 'gallery',
-      strictMagicBytes: true,
-      allowDataUriFallbackInServerless: true,
+      isPublic: true,
     });
 
     await recordAuditLog({
@@ -362,11 +444,11 @@ adminRouter.post(
       actorEmail: req.currentUser!.email,
       action: 'ADMIN_GALLERY_IMAGE_UPLOADED',
       entityType: 'Media',
-      metadata: { storage: uploaded.storage },
+      metadata: { storage: uploaded.provider, key: uploaded.key },
       ipAddress: req.ip,
     });
 
-    res.status(201).json({ success: true, data: { imageUrl: uploaded.imageUrl } });
+    res.status(201).json({ success: true, data: { imageUrl: uploaded.url ?? '' } });
   })
 );
 

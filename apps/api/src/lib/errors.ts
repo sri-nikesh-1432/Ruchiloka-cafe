@@ -34,12 +34,18 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  if (err instanceof ZodError) {
+  if (
+    err instanceof ZodError ||
+    (err instanceof Error &&
+      err.name === 'ZodError' &&
+      Array.isArray((err as { issues?: unknown }).issues))
+  ) {
+    const issues = (err as ZodError).issues ?? [];
     res.status(400).json({
       success: false,
       code: 'VALIDATION_ERROR',
-      message: err.issues[0]?.message ?? 'Invalid request input.',
-      details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      message: issues[0]?.message ?? 'Invalid request input.',
+      details: issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
     });
     return;
   }

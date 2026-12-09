@@ -60,7 +60,7 @@ function formatPurchaseStatusFriendly(status: string): string {
 }
 
 export function OverviewView() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId } = useApp();
   const [data, setData] = useState<InventoryOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,7 +80,7 @@ export function OverviewView() {
         setLoading(true);
       }
       try {
-        const overview = await api.inventory.overview();
+        const overview = await api.inventory.overview(effectiveBranchId);
         setData(overview);
       } catch (err) {
         if (!opts?.silent) {
@@ -94,7 +94,7 @@ export function OverviewView() {
         setRefreshing(false);
       }
     },
-    [pushToast]
+    [pushToast, effectiveBranchId]
   );
 
   useEffect(() => {
@@ -296,7 +296,7 @@ export function OverviewView() {
                     Kitchen sections
                   </h2>
                   <p className="text-xs text-coffee-muted">
-                    Tap Food &amp; Beverages or Non-Food to see everything in that group
+                    Tap Food &amp; Beverages or Cleaning &amp; Housekeeping to see everything in that group
                   </p>
                 </div>
                 {canSeeCosts && data.kpis.totalInventoryValuationInr !== null && (

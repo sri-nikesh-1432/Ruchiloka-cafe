@@ -12,6 +12,7 @@ import {
   fromMilliUnits,
   fromPaise,
   hasPermission,
+  normalizeProductExactMatchKey,
   resolveCriticalThreshold,
   sumMoneyInr,
   toMilliUnits,
@@ -29,6 +30,11 @@ import {
   type StockMovementDto,
   type UsageInsightItemDto,
 } from '@ruchiloka/shared';
+import {
+  assertRecordBranchAccess,
+  resolveAuthorizedBranchScope,
+  resolveWriteBranchId,
+} from '../../lib/branchScope';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext } from '../../lib/rlsContext';
 import type { AuthenticatedRequestUser } from '../../middleware/auth';
@@ -114,34 +120,61 @@ async function resolveAdjustmentReasonInfo(
   };
 }
 
-export async function getInventoryOverview(actor: AuthenticatedRequestUser): Promise<InventoryOverviewDto> {
+export async function getInventoryOverview(
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
+): Promise<InventoryOverviewDto> {
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
+  const branchFilter = branchScope.branchId ? { branchId: branchScope.branchId } : {};
   const includeCosts = canViewCosts(actor);
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const now = new Date();
 
-  return runWithRbacContext(actor, async (tx) => {
-    const hasPurchaseModel = typeof (tx as { inventoryPurchase?: { findMany?: unknown } }).inventoryPurchase?.findMany === 'function';
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const hasPurchaseModel =
+        typeof (tx as { inventoryPurchase?: { findMany?: unknown } }).inventoryPurchase?.findMany ===
+        'function';
+      const hasBranchModel =
+        typeof (tx as { branch?: { findUnique?: unknown } }).branch?.findUnique === 'function';
 
-    const [settings, products, activeAlertsCount, recentMovements, recentUploads, categories, thirtyDayMovements, pendingPurchaseRows] =
-      await Promise.all([
+      const [
+        branchRow,
+        settings,
+        products,
+        activeAlertsCount,
+        recentMovements,
+        recentUploads,
+        categories,
+        thirtyDayMovements,
+        pendingPurchaseRows,
+      ] = await Promise.all([
+        branchScope.branchId && hasBranchModel
+          ? tx.branch.findUnique({ where: { id: branchScope.branchId }, select: { id: true, name: true } })
+          : Promise.resolve(null),
         tx.inventorySetting.findUnique({ where: { key: 'default' } }),
         tx.inventoryProduct.findMany({
+          where: branchFilter,
           include: {
             ...PRODUCT_INCLUDE,
             category: { include: { parent: true } },
           },
           orderBy: [{ lastStockUpdatedAt: 'desc' }, { createdAt: 'desc' }],
         }),
-        tx.inventoryAlert.count({ where: { status: AlertStatus.ACTIVE } }),
+        tx.inventoryAlert.count({ where: { ...branchFilter, status: AlertStatus.ACTIVE } }),
         tx.inventoryStockMovement.findMany({
+          where: branchFilter,
           include: {
             product: { include: { unit: true, category: true, subcategoryRef: true } },
+            branch: { select: { name: true } },
             employee: { select: { name: true } },
           },
           orderBy: { createdAt: 'desc' },
           take: 8,
         }),
         tx.inventoryUpload.findMany({
+          where: branchFilter,
           include: {
             uploadedBy: { select: { email: true } },
             approvedBy: { select: { email: true } },
@@ -154,7 +187,7 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
           orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
         }),
         tx.inventoryStockMovement.findMany({
-          where: { createdAt: { gte: thirtyDaysAgo } },
+          where: { ...branchFilter, createdAt: { gte: thirtyDaysAgo } },
           include: { product: { include: { unit: true } } },
           orderBy: { createdAt: 'desc' },
           take: 1500,
@@ -162,6 +195,7 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
         hasPurchaseModel
           ? tx.inventoryPurchase.findMany({
               where: {
+                ...branchFilter,
                 status: {
                   in: [PurchaseStatus.CONFIRMED, PurchaseStatus.ORDERED, PurchaseStatus.PARTIALLY_RECEIVED],
                 },
@@ -586,6 +620,8 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
 
     return {
       generatedAt: now.toISOString(),
+      branchId: branchScope.branchId,
+      branchName: branchRow?.name ?? (branchScope.branchId ? null : 'All Branches'),
       kpis: {
         totalProducts: products.length,
         activeProducts: activeProducts.length,
@@ -614,7 +650,9 @@ export async function getInventoryOverview(actor: AuthenticatedRequestUser): Pro
       recentUploads: uploadDtos,
       recentProducts,
     };
-  });
+  },
+  branchScope.branchId
+  );
 }
 
 export async function listInventoryCategoriesAndUnits(
@@ -961,7 +999,10 @@ export async function listInventoryProducts(
   params: {
     page?: number;
     pageSize?: number;
+    branchId?: string;
     search?: string;
+    searchMode?: 'exact' | 'starts_with';
+    startsWithLetter?: string;
     categoryId?: string;
     subcategoryId?: string;
     groupKind?: string;
@@ -971,109 +1012,159 @@ export async function listInventoryProducts(
     sort?: string;
   }
 ) {
+  const branchScope = resolveAuthorizedBranchScope(actor, params.branchId);
   const includeCosts = canViewCosts(actor);
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(100, Math.max(5, params.pageSize ?? 25));
+  const cleanSearch = params.search?.trim() ?? '';
+  const searchMode = params.searchMode === 'starts_with' ? 'starts_with' : 'exact';
+  const exactKey = cleanSearch ? normalizeProductExactMatchKey(cleanSearch) : '';
+  const cleanLetter =
+    typeof params.startsWithLetter === 'string' && /^[A-Za-z]$/.test(params.startsWithLetter.trim())
+      ? params.startsWithLetter.trim().toUpperCase()
+      : undefined;
 
-  return runWithRbacContext(actor, async (tx) => {
-    const settings = await tx.inventorySetting.findUnique({ where: { key: 'default' } });
-    const allowQty = canViewStockQty(actor, settings?.allowWaiterViewStockQty ?? true);
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const settings = await tx.inventorySetting.findUnique({ where: { key: 'default' } });
+      const allowQty = canViewStockQty(actor, settings?.allowWaiterViewStockQty ?? true);
 
-    const where: Prisma.InventoryProductWhereInput = {};
-    if (params.active === 'archived') {
-      where.isActive = false;
-    } else if (params.active !== 'all') {
-      where.isActive = true;
-    }
-
-    const andConditions: Prisma.InventoryProductWhereInput[] = [];
-    if (params.categoryId) {
-      andConditions.push({
-        OR: [
-          { categoryId: params.categoryId },
-          { subcategoryId: params.categoryId },
-          { category: { parentId: params.categoryId } },
-        ],
-      });
-    }
-    if (params.subcategoryId) {
-      andConditions.push({ subcategoryId: params.subcategoryId });
-    }
-    if (params.groupKind && ['FOOD_BEVERAGES', 'NON_FOOD', 'CUSTOM'].includes(params.groupKind)) {
-      andConditions.push({
-        category: { groupKind: params.groupKind as CategoryGroupKind },
-      });
-    }
-    if (params.supplierId) where.primarySupplierId = params.supplierId;
-
-    if (params.search && params.search.trim().length > 0) {
-      const q = params.search.trim();
-      const numericMatch = /^#?(\d+)$/.exec(q);
-      const orClause: Prisma.InventoryProductWhereInput[] = [
-        { name: { contains: q, mode: 'insensitive' } },
-        { companyName: { contains: q, mode: 'insensitive' } },
-        { brandName: { contains: q, mode: 'insensitive' } },
-        { sku: { contains: q, mode: 'insensitive' } },
-        { barcode: { contains: q, mode: 'insensitive' } },
-        { subcategory: { contains: q, mode: 'insensitive' } },
-      ];
-      if (numericMatch) {
-        orClause.push({ productNumber: Number(numericMatch[1]) });
+      const where: Prisma.InventoryProductWhereInput = {};
+      if (branchScope.branchId) {
+        where.branchId = branchScope.branchId;
       }
-      andConditions.push({ OR: orClause });
-    }
+      if (params.active === 'archived') {
+        where.isActive = false;
+      } else if (params.active !== 'all') {
+        where.isActive = true;
+      }
 
-    if (andConditions.length > 0) {
-      where.AND = andConditions;
-    }
+      const andConditions: Prisma.InventoryProductWhereInput[] = [];
+      if (params.categoryId) {
+        andConditions.push({
+          OR: [
+            { categoryId: params.categoryId },
+            { subcategoryId: params.categoryId },
+            { category: { parentId: params.categoryId } },
+          ],
+        });
+      }
+      if (params.subcategoryId) {
+        andConditions.push({ subcategoryId: params.subcategoryId });
+      }
+      if (params.groupKind && ['FOOD_BEVERAGES', 'NON_FOOD', 'CUSTOM'].includes(params.groupKind)) {
+        andConditions.push({
+          category: { groupKind: params.groupKind as CategoryGroupKind },
+        });
+      }
+      if (params.supplierId) where.primarySupplierId = params.supplierId;
 
-    const orderBy: Prisma.InventoryProductOrderByWithRelationInput =
-      params.sort === 'number'
-        ? { productNumber: 'asc' }
-        : params.sort === 'sku'
-          ? { sku: 'asc' }
-          : params.sort === 'stock_asc'
-            ? { currentQuantity: 'asc' }
-            : params.sort === 'stock_desc'
-              ? { currentQuantity: 'desc' }
-              : params.sort === 'updated'
-                ? { updatedAt: 'desc' }
-                : { name: 'asc' };
+      if (cleanLetter) {
+        andConditions.push({
+          name: { startsWith: cleanLetter, mode: 'insensitive' },
+        });
+      }
 
-    const allMatched = await tx.inventoryProduct.findMany({
-      where,
-      include: PRODUCT_INCLUDE,
-      orderBy,
-      take: params.health ? 1000 : pageSize,
-      skip: params.health ? undefined : (page - 1) * pageSize,
-    });
+      const numericMatch = cleanSearch ? /^#?(\d+)$/.exec(cleanSearch) : null;
+      if (cleanSearch && exactKey.length > 0) {
+        const firstToken = exactKey.split(' ')[0] || exactKey;
+        const orClause: Prisma.InventoryProductWhereInput[] =
+          searchMode === 'starts_with'
+            ? [{ name: { startsWith: firstToken, mode: 'insensitive' } }]
+            : [
+                { name: { contains: firstToken, mode: 'insensitive' } },
+                { sku: { equals: cleanSearch, mode: 'insensitive' } },
+              ];
+        if (numericMatch) {
+          orClause.push({ productNumber: Number(numericMatch[1]) });
+        }
+        andConditions.push({ OR: orClause });
+      }
 
-    const mapped = allMatched.map((p) =>
-      mapInventoryProductDto(p, { includeCosts, includeQuantity: allowQty })
-    );
+      if (andConditions.length > 0) {
+        where.AND = andConditions;
+      }
 
-    if (params.health && ['HEALTHY', 'LOW', 'CRITICAL', 'OUT_OF_STOCK'].includes(params.health)) {
-      const filtered = mapped.filter((m) => m.stockHealth === params.health);
-      const total = filtered.length;
-      const sliced = filtered.slice((page - 1) * pageSize, page * pageSize);
+      const orderBy: Prisma.InventoryProductOrderByWithRelationInput =
+        params.sort === 'number'
+          ? { productNumber: 'asc' }
+          : params.sort === 'sku'
+            ? { sku: 'asc' }
+            : params.sort === 'stock_asc'
+              ? { currentQuantity: 'asc' }
+              : params.sort === 'stock_desc'
+                ? { currentQuantity: 'desc' }
+                : params.sort === 'updated'
+                  ? { updatedAt: 'desc' }
+                  : { name: 'asc' };
+
+      const needsPostFilter = Boolean(params.health || cleanSearch || cleanLetter);
+      const allMatched = await tx.inventoryProduct.findMany({
+        where,
+        include: PRODUCT_INCLUDE,
+        orderBy,
+        take: needsPostFilter ? 2000 : pageSize,
+        skip: needsPostFilter ? undefined : (page - 1) * pageSize,
+      });
+
+      const mapped = allMatched.map((p) =>
+        mapInventoryProductDto(p, { includeCosts, includeQuantity: allowQty })
+      );
+
+      if (needsPostFilter) {
+        const filtered = mapped.filter((m) => {
+          if (branchScope.branchId && m.branchId && m.branchId !== branchScope.branchId) {
+            return false;
+          }
+          if (cleanLetter) {
+            const firstChar = normalizeProductExactMatchKey(m.name).slice(0, 1).toUpperCase();
+            if (firstChar !== cleanLetter) return false;
+          }
+          if (cleanSearch && exactKey.length > 0) {
+            const normalizedName = normalizeProductExactMatchKey(m.name);
+            const normalizedSku = normalizeProductExactMatchKey(m.sku);
+            if (searchMode === 'starts_with') {
+              if (!normalizedName.startsWith(exactKey)) return false;
+            } else {
+              const isExact =
+                normalizedName === exactKey ||
+                normalizedSku === exactKey ||
+                (Boolean(numericMatch) && m.productNumber === Number(numericMatch![1]));
+              if (!isExact) return false;
+            }
+          }
+          if (
+            params.health &&
+            ['HEALTHY', 'LOW', 'CRITICAL', 'OUT_OF_STOCK'].includes(params.health)
+          ) {
+            if (m.stockHealth !== params.health) return false;
+          }
+          return true;
+        });
+
+        const total = filtered.length;
+        const sliced = filtered.slice((page - 1) * pageSize, page * pageSize);
+        return {
+          items: sliced,
+          total,
+          page,
+          pageSize,
+          totalPages: Math.max(1, Math.ceil(total / pageSize)),
+        };
+      }
+
+      const total = await tx.inventoryProduct.count({ where });
       return {
-        items: sliced,
+        items: mapped,
         total,
         page,
         pageSize,
         totalPages: Math.max(1, Math.ceil(total / pageSize)),
       };
-    }
-
-    const total = await tx.inventoryProduct.count({ where });
-    return {
-      items: mapped,
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    };
-  });
+    },
+    branchScope.branchId
+  );
 }
 
 export async function getInventoryProductDetail(actor: AuthenticatedRequestUser, productId: string) {
@@ -1089,6 +1180,7 @@ export async function getInventoryProductDetail(actor: AuthenticatedRequestUser,
     if (!product) {
       throw new HttpError(404, 'Inventory product not found.', 'PRODUCT_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, product.branchId, 'Inventory product');
 
     const [batches, movements, alerts] = await Promise.all([
       tx.inventoryBatch.findMany({
@@ -1139,6 +1231,7 @@ export async function getInventoryProductDetail(actor: AuthenticatedRequestUser,
 export async function createInventoryProduct(params: {
   actor: AuthenticatedRequestUser;
   input: Record<string, unknown> & {
+    branchId?: string | null;
     name: string;
     sku?: string | null;
     barcode?: string | null;
@@ -1176,17 +1269,24 @@ export async function createInventoryProduct(params: {
   ipAddress?: string;
 }): Promise<InventoryProductDto> {
   const { input, actor } = params;
+  const writeBranchId = resolveWriteBranchId(actor, input.branchId);
   const includeCosts = canViewCosts(actor);
   const resolvedSku = input.sku?.trim() || generateAutoSku();
   const resolvedBrandName = input.brandName?.trim() || input.companyName.trim();
 
-  return runWithRbacContext(actor, async (tx) => {
-    const existingSku = await tx.inventoryProduct.findUnique({
-      where: { sku: resolvedSku },
-    });
-    if (existingSku) {
-      throw new HttpError(409, `SKU "${resolvedSku}" already exists in inventory.`, 'DUPLICATE_SKU');
-    }
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const existingSku = await tx.inventoryProduct.findFirst({
+        where: { branchId: writeBranchId, sku: resolvedSku },
+      });
+      if (existingSku) {
+        throw new HttpError(
+          409,
+          `SKU "${resolvedSku}" already exists in this branch's inventory.`,
+          'DUPLICATE_SKU'
+        );
+      }
 
     const [unit, category, subcategoryRow, settings] = await Promise.all([
       tx.inventoryUnit.findUnique({ where: { id: input.unitId } }),
@@ -1237,6 +1337,7 @@ export async function createInventoryProduct(params: {
 
     const created = await tx.inventoryProduct.create({
       data: {
+        branchId: writeBranchId,
         name: input.name.trim(),
         sku: resolvedSku,
         barcode: input.barcode || null,
@@ -1284,6 +1385,7 @@ export async function createInventoryProduct(params: {
     if (currentQty > 0) {
       await tx.inventoryStockMovement.create({
         data: {
+          branchId: writeBranchId,
           productId: created.id,
           productNameSnapshot: created.name,
           companyNameSnapshot: created.companyName,
@@ -1308,6 +1410,7 @@ export async function createInventoryProduct(params: {
     ) {
       await tx.inventoryBatch.create({
         data: {
+          branchId: writeBranchId,
           productId: created.id,
           supplierId: input.primarySupplierId || null,
           batchNumber: input.initialBatchNumber || null,
@@ -1334,10 +1437,12 @@ export async function createInventoryProduct(params: {
     await recordAuditLog({
       actorUserId: actor.id,
       actorEmail: actor.email,
+      branchId: writeBranchId,
       action: 'INVENTORY_PRODUCT_CREATED',
       entityType: 'InventoryProduct',
       entityId: created.id,
       metadata: {
+        branchId: writeBranchId,
         productNumber: created.productNumber,
         companyName: created.companyName,
         name: created.name,
@@ -1347,7 +1452,9 @@ export async function createInventoryProduct(params: {
     });
 
     return mapInventoryProductDto(created, { includeCosts, includeQuantity: true });
-  });
+  },
+  writeBranchId
+  );
 }
 
 export async function updateInventoryProductMetadata(params: {
@@ -1367,6 +1474,7 @@ export async function updateInventoryProductMetadata(params: {
     if (!existing) {
       throw new HttpError(404, 'Product not found.', 'PRODUCT_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, existing.branchId, 'Product');
 
     if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
       throw new HttpError(
@@ -1377,9 +1485,15 @@ export async function updateInventoryProductMetadata(params: {
     }
 
     if (typeof input.sku === 'string' && input.sku !== existing.sku) {
-      const dup = await tx.inventoryProduct.findUnique({ where: { sku: input.sku } });
+      const dup = await tx.inventoryProduct.findFirst({
+        where: { branchId: existing.branchId, sku: input.sku, id: { not: existing.id } },
+      });
       if (dup) {
-        throw new HttpError(409, `SKU "${input.sku}" is already used by another product.`, 'DUPLICATE_SKU');
+        throw new HttpError(
+          409,
+          `SKU "${input.sku}" is already used by another product in this branch.`,
+          'DUPLICATE_SKU'
+        );
       }
     }
 
@@ -1526,6 +1640,7 @@ export async function archiveOrRestoreProduct(params: {
     if (!existing) {
       throw new HttpError(404, 'Product not found.', 'PRODUCT_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, existing.branchId, 'Product');
 
     const updated = await tx.inventoryProduct.update({
       where: { id: params.productId },
@@ -1587,6 +1702,7 @@ export async function adjustProductStock(params: {
     if (!current) {
       throw new HttpError(404, 'Inventory product not found.', 'PRODUCT_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, current.branchId, 'Inventory product');
     if (!current.isActive) {
       throw new HttpError(400, 'Cannot adjust stock on an archived product.', 'PRODUCT_ARCHIVED');
     }
@@ -1714,6 +1830,7 @@ export async function adjustProductStock(params: {
 
     const movementRow = await tx.inventoryStockMovement.create({
       data: {
+        branchId: current.branchId,
         productId,
         productNameSnapshot: current.name,
         companyNameSnapshot: current.companyName,
@@ -1773,72 +1890,83 @@ export async function adjustProductStock(params: {
 
 export async function listStockAlerts(
   actor: AuthenticatedRequestUser,
-  params: { status?: string; alertType?: string }
+  params: { branchId?: string; status?: string; alertType?: string }
 ): Promise<StockAlertDto[]> {
-  return runWithRbacContext(actor, async (tx) => {
-    const where: Prisma.InventoryAlertWhereInput = {};
-    if (params.status && ['ACTIVE', 'REVIEWED', 'RESOLVED'].includes(params.status)) {
-      where.status = params.status as AlertStatus;
-    } else if (params.status !== 'ALL') {
-      where.status = { in: [AlertStatus.ACTIVE, AlertStatus.REVIEWED] };
-    }
+  const branchScope = resolveAuthorizedBranchScope(actor, params.branchId);
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const where: Prisma.InventoryAlertWhereInput = {};
+      if (branchScope.branchId) {
+        where.branchId = branchScope.branchId;
+      }
+      if (params.status && ['ACTIVE', 'REVIEWED', 'RESOLVED'].includes(params.status)) {
+        where.status = params.status as AlertStatus;
+      } else if (params.status !== 'ALL') {
+        where.status = { in: [AlertStatus.ACTIVE, AlertStatus.REVIEWED] };
+      }
 
-    if (
-      params.alertType &&
-      ['LOW_STOCK', 'CRITICAL_STOCK', 'OUT_OF_STOCK', 'EXPIRING_SOON', 'EXPIRED'].includes(
-        params.alertType
-      )
-    ) {
-      where.alertType = params.alertType as StockAlertType;
-    }
+      if (
+        params.alertType &&
+        ['LOW_STOCK', 'CRITICAL_STOCK', 'OUT_OF_STOCK', 'EXPIRING_SOON', 'EXPIRED'].includes(
+          params.alertType
+        )
+      ) {
+        where.alertType = params.alertType as StockAlertType;
+      }
 
-    const alerts = await tx.inventoryAlert.findMany({
-      where,
-      include: {
-        product: {
-          include: {
-            category: true,
-            subcategoryRef: true,
-            unit: true,
-            primarySupplier: true,
+      const alerts = await tx.inventoryAlert.findMany({
+        where,
+        include: {
+          branch: { select: { name: true } },
+          product: {
+            include: {
+              category: true,
+              subcategoryRef: true,
+              unit: true,
+              primarySupplier: true,
+            },
           },
+          reviewedBy: { select: { email: true } },
         },
-        reviewedBy: { select: { email: true } },
-      },
-      orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
-      take: 250,
-    });
+        orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
+        take: 250,
+      });
 
-    return alerts.map((a: any) => ({
-      id: a.id,
-      productId: a.productId,
-      productNumber: a.product.productNumber ?? 0,
-      productName: a.product.name,
-      companyName: a.product.companyName ?? '',
-      productSku: a.product.sku,
-      categoryName: a.product.category.name,
-      categoryGroupKind: ((a.product.category?.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
-      subcategoryName: a.product.subcategoryRef?.name ?? a.product.subcategory ?? null,
-      unitAbbreviation: a.product.unit.abbreviation,
-      currentQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.currentQuantity))),
-      minimumStock: fromMilliUnits(toMilliUnits(toNum(a.product.minimumStock))),
-      criticalStock: fromMilliUnits(toMilliUnits(toNum(a.product.criticalStock))),
-      restockTarget: a.product.restockTarget !== null && a.product.restockTarget !== undefined ? toNum(a.product.restockTarget) : null,
-      reorderQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.reorderQuantity))),
-      supplierId: a.product.primarySupplierId,
-      supplierName: a.product.primarySupplier?.name ?? null,
-      supplierPhone: a.product.primarySupplier?.phone ?? null,
-      alertType: a.alertType,
-      thresholdValue: a.thresholdValue !== null ? toNum(a.thresholdValue) : null,
-      message: a.message,
-      status: a.status,
-      reviewedByEmail: a.reviewedBy?.email ?? null,
-      reviewedAt: a.reviewedAt?.toISOString() ?? null,
-      reviewNote: a.reviewNote,
-      lastStockUpdatedAt: a.product.lastStockUpdatedAt?.toISOString() ?? null,
-      createdAt: a.createdAt.toISOString(),
-    }));
-  });
+      return alerts.map((a: any) => ({
+        id: a.id,
+        branchId: a.branchId ?? null,
+        branchName: a.branch?.name ?? null,
+        productId: a.productId,
+        productNumber: a.product.productNumber ?? 0,
+        productName: a.product.name,
+        companyName: a.product.companyName ?? '',
+        productSku: a.product.sku,
+        categoryName: a.product.category.name,
+        categoryGroupKind: ((a.product.category?.groupKind as CategoryGroupKind) ?? 'CUSTOM'),
+        subcategoryName: a.product.subcategoryRef?.name ?? a.product.subcategory ?? null,
+        unitAbbreviation: a.product.unit.abbreviation,
+        currentQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.currentQuantity))),
+        minimumStock: fromMilliUnits(toMilliUnits(toNum(a.product.minimumStock))),
+        criticalStock: fromMilliUnits(toMilliUnits(toNum(a.product.criticalStock))),
+        restockTarget: a.product.restockTarget !== null && a.product.restockTarget !== undefined ? toNum(a.product.restockTarget) : null,
+        reorderQuantity: fromMilliUnits(toMilliUnits(toNum(a.product.reorderQuantity))),
+        supplierId: a.product.primarySupplierId,
+        supplierName: a.product.primarySupplier?.name ?? null,
+        supplierPhone: a.product.primarySupplier?.phone ?? null,
+        alertType: a.alertType,
+        thresholdValue: a.thresholdValue !== null ? toNum(a.thresholdValue) : null,
+        message: a.message,
+        status: a.status,
+        reviewedByEmail: a.reviewedBy?.email ?? null,
+        reviewedAt: a.reviewedAt?.toISOString() ?? null,
+        reviewNote: a.reviewNote,
+        lastStockUpdatedAt: a.product.lastStockUpdatedAt?.toISOString() ?? null,
+        createdAt: a.createdAt.toISOString(),
+      }));
+    },
+    branchScope.branchId
+  );
 }
 
 export async function markStockAlertReviewed(params: {
@@ -1852,6 +1980,7 @@ export async function markStockAlertReviewed(params: {
     if (!existing) {
       throw new HttpError(404, 'Alert not found.', 'ALERT_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, existing.branchId, 'Alert');
 
     // Notice: Marking reviewed NEVER alters product.currentQuantity
     const updated = await tx.inventoryAlert.update({
@@ -1881,6 +2010,7 @@ export async function markStockAlertReviewed(params: {
 export async function listStockMovements(
   actor: AuthenticatedRequestUser,
   params: {
+    branchId?: string;
     page?: number;
     pageSize?: number;
     productId?: string;
@@ -1893,15 +2023,19 @@ export async function listStockMovements(
     toDate?: string;
   }
 ) {
+  const branchScope = resolveAuthorizedBranchScope(actor, params.branchId);
   const includeCosts = canViewCosts(actor);
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(100, Math.max(10, params.pageSize ?? 30));
 
-  return runWithRbacContext(actor, async (tx) => {
-    const where: Prisma.InventoryStockMovementWhereInput = {};
-    const andConditions: Prisma.InventoryStockMovementWhereInput[] = [];
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const where: Prisma.InventoryStockMovementWhereInput = {};
+      const andConditions: Prisma.InventoryStockMovementWhereInput[] = [];
 
-    if (params.productId) where.productId = params.productId;
+      if (branchScope.branchId) where.branchId = branchScope.branchId;
+      if (params.productId) where.productId = params.productId;
     if (params.movementType) {
       where.movementType = params.movementType as StockMovementType;
     }
@@ -1953,6 +2087,7 @@ export async function listStockMovements(
         where,
         include: {
           product: { include: { unit: true, category: true, subcategoryRef: true } },
+          branch: { select: { name: true } },
           employee: { select: { name: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -1969,7 +2104,9 @@ export async function listStockMovements(
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
     };
-  });
+  },
+  branchScope.branchId
+  );
 }
 
 export async function getInventorySettingsRecord(

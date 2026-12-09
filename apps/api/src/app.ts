@@ -17,6 +17,12 @@ import { adminAuthRouter, rbacRouter } from './modules/rbac/rbac.routes';
 import { inventoryRouter } from './modules/inventory/inventory.routes';
 import { reviewsRouter } from './modules/reviews/reviews.routes';
 import { galleryRouter } from './modules/gallery/gallery.routes';
+import { adminBranchesRouter, publicBranchesRouter } from './modules/branches/branches.routes';
+import {
+  adminWorkshopsRouter,
+  integrationsRouter,
+  publicWorkshopsRouter,
+} from './modules/workshops/workshops.routes';
 
 export function createApp() {
   const config = getConfig();
@@ -132,7 +138,12 @@ export function createApp() {
   app.use('/api/v1/contact', contactRouter);
   app.use('/api/v1/reviews', reviewsRouter);
   app.use('/api/v1/gallery', galleryRouter);
+  app.use('/api/v1/branches', publicBranchesRouter);
+  app.use('/api/v1/workshops', publicWorkshopsRouter);
+  app.use('/api/v1/integrations', integrationsRouter);
   app.use('/api/v1/admin/auth', adminAuthRouter);
+  app.use('/api/v1/admin/branches', adminBranchesRouter);
+  app.use('/api/v1/admin/workshops', adminWorkshopsRouter);
   app.use('/api/v1/admin/inventory', inventoryRouter);
   app.use('/api/v1/admin', rbacRouter);
   app.use('/api/v1/admin', adminRouter);

@@ -22,6 +22,11 @@ import {
   type InventoryImportFieldKey,
   type WorkbookAnalysisDto,
 } from '@ruchiloka/shared';
+import {
+  assertRecordBranchAccess,
+  resolveAuthorizedBranchScope,
+  resolveWriteBranchId,
+} from '../../lib/branchScope';
 import { sha256Hex } from '../../lib/crypto';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext } from '../../lib/rlsContext';
@@ -103,7 +108,7 @@ export async function generateBulkTemplateBuffer(format: 'xlsx' | 'csv'): Promis
   sheet.addRow({
     company: 'EcoLeaf Disposables',
     name: 'Kraft Takeaway Boxes (500ml)',
-    category: 'Non-Food',
+    category: 'Cleaning & Housekeeping',
     subcategory: 'Packaging & Disposables',
     quantity: 120,
     unit: 'pieces',
@@ -147,6 +152,7 @@ export async function previewBulkInventoryUpload(params: {
   actor: AuthenticatedRequestUser;
   file: Express.Multer.File;
   uploadMode: BulkUploadMode;
+  branchId?: string;
   columnMapping?: Record<string, string>;
   sheetName?: string;
   headerRowIndex?: number;
@@ -161,7 +167,8 @@ export async function previewBulkInventoryUpload(params: {
   sheetName: string;
   headerRowIndex: number;
 }> {
-  const { actor, file, uploadMode, columnMapping, sheetName, headerRowIndex } = params;
+  const { actor, file, uploadMode, branchId, columnMapping, sheetName, headerRowIndex } = params;
+  const writeBranchId = resolveWriteBranchId(actor, branchId);
   const prepared: PreparedImport = await prepareImport(file.originalname, file.buffer, {
     sheetName,
     headerRowIndex,
@@ -188,19 +195,23 @@ export async function previewBulkInventoryUpload(params: {
   const expiryHeader = mapping.expiryDate ? 'expiryDate' : null;
   const barcodeHeader = mapping.barcode ? 'barcode' : null;
 
-  return runWithRbacContext(actor, async (tx) => {
-    const priorSameFile = await tx.inventoryUpload.findFirst({
-      where: {
-        fileHash,
-        uploadMode,
-        status: BulkUploadStatus.CONFIRMED,
-      },
-      orderBy: { confirmedAt: 'desc' },
-    });
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const priorSameFile = await tx.inventoryUpload.findFirst({
+        where: {
+          branchId: writeBranchId,
+          fileHash,
+          uploadMode,
+          status: BulkUploadStatus.CONFIRMED,
+        },
+        orderBy: { confirmedAt: 'desc' },
+      });
 
-    const allProducts = await tx.inventoryProduct.findMany({
-      include: { unit: true, category: true, subcategoryRef: true },
-    });
+      const allProducts = await tx.inventoryProduct.findMany({
+        where: { branchId: writeBranchId },
+        include: { unit: true, category: true, subcategoryRef: true },
+      });
     const productBySku = new Map(allProducts.map((p) => [p.sku.toUpperCase(), p]));
     const productsByCompanyNameKey = new Map<string, typeof allProducts>();
     const productsByNameKey = new Map<string, typeof allProducts>();
@@ -660,6 +671,7 @@ export async function previewBulkInventoryUpload(params: {
 
     const uploadRecord = await tx.inventoryUpload.create({
       data: {
+        branchId: writeBranchId,
         uploadCode,
         fileName: file.originalname,
         fileHash,
@@ -767,7 +779,9 @@ export async function previewBulkInventoryUpload(params: {
       sheetName: prepared.sheetName,
       headerRowIndex: prepared.headerRowIndex,
     };
-  });
+  },
+  writeBranchId
+  );
 }
 
 export async function confirmBulkInventoryUpload(params: {
@@ -794,6 +808,8 @@ export async function confirmBulkInventoryUpload(params: {
     if (!upload) {
       throw new HttpError(404, 'Upload preview batch not found.', 'UPLOAD_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, upload.branchId, 'Upload preview batch');
+    const targetBranchId = upload.branchId ?? resolveWriteBranchId(actor);
 
     if (upload.status !== BulkUploadStatus.PREVIEWED) {
       throw new HttpError(
@@ -832,10 +848,11 @@ export async function confirmBulkInventoryUpload(params: {
       );
     }
 
-    // Prevent duplicate execution of an identical previously confirmed spreadsheet
+    // Prevent duplicate execution of an identical previously confirmed spreadsheet in this branch
     const priorDuplicate = await tx.inventoryUpload.findFirst({
       where: {
         id: { not: upload.id },
+        branchId: upload.branchId,
         fileHash: upload.fileHash,
         uploadMode: upload.uploadMode,
         status: BulkUploadStatus.CONFIRMED,
@@ -917,11 +934,15 @@ export async function confirmBulkInventoryUpload(params: {
           where: { id: targetProductId },
           include: { unit: true },
         });
-        if (!liveProduct || !liveProduct.isActive) {
+        if (
+          !liveProduct ||
+          !liveProduct.isActive ||
+          (liveProduct.branchId && liveProduct.branchId !== targetBranchId)
+        ) {
           failedRows++;
           await tx.inventoryUploadRow.update({
             where: { id: row.id },
-            data: { validationError: 'Target product archived or missing at commit time' },
+            data: { validationError: 'Target product missing, archived, or belongs to another branch' },
           });
           continue;
         }
@@ -996,6 +1017,7 @@ export async function confirmBulkInventoryUpload(params: {
 
         await tx.inventoryStockMovement.create({
           data: {
+            branchId: liveProduct.branchId ?? targetBranchId,
             productId: liveProduct.id,
             productNameSnapshot: liveProduct.name,
             companyNameSnapshot: liveProduct.companyName,
@@ -1120,6 +1142,7 @@ export async function confirmBulkInventoryUpload(params: {
 
         const created = await tx.inventoryProduct.create({
           data: {
+            branchId: targetBranchId,
             name: row.rawName,
             sku: row.rawSku || buildGeneratedSku(),
             imageUrl: null,
@@ -1147,6 +1170,7 @@ export async function confirmBulkInventoryUpload(params: {
         if (uploadedQty > 0) {
           await tx.inventoryStockMovement.create({
             data: {
+              branchId: targetBranchId,
               productId: created.id,
               productNameSnapshot: created.name,
               companyNameSnapshot: created.companyName,
@@ -1269,41 +1293,51 @@ export async function confirmBulkInventoryUpload(params: {
   });
 }
 
-export async function listBulkUploadHistory(actor: AuthenticatedRequestUser): Promise<BulkUploadRecordDto[]> {
-  return runWithRbacContext(actor, async (tx) => {
-    const uploads = await tx.inventoryUpload.findMany({
-      include: {
-        uploadedBy: { select: { email: true } },
-        approvedBy: { select: { email: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 60,
-    });
+export async function listBulkUploadHistory(
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
+): Promise<BulkUploadRecordDto[]> {
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const uploads = await tx.inventoryUpload.findMany({
+        where: branchScope.branchId ? { branchId: branchScope.branchId } : undefined,
+        include: {
+          uploadedBy: { select: { email: true } },
+          approvedBy: { select: { email: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 60,
+      });
 
-    return uploads.map((u: any) => ({
-      id: u.id,
-      uploadCode: u.uploadCode,
-      fileName: u.fileName,
-      uploadMode: u.uploadMode,
-      status: u.status,
-      totalRows: u.totalRows,
-      matchedRows: u.matchedRows,
-      unmatchedRows: u.unmatchedRows,
-      newProductsCount: u.newProductsCount ?? 0,
-      ambiguousRowsCount: u.ambiguousRowsCount ?? 0,
-      invalidRows: 0,
-      duplicateSkuRows: 0,
-      successfulRows: u.successfulRows,
-      failedRows: u.failedRows,
-      stockIncreasesCount: u.stockIncreasesCount,
-      stockDecreasesCount: u.stockDecreasesCount,
-      uploadedByEmail: u.uploadedBy.email,
-      approvedByEmail: u.approvedBy?.email ?? null,
-      confirmedAt: u.confirmedAt?.toISOString() ?? null,
-      errorSummary: u.errorSummary,
-      createdAt: u.createdAt.toISOString(),
-    }));
-  });
+      return uploads.map((u: any) => ({
+        id: u.id,
+        branchId: u.branchId ?? null,
+        uploadCode: u.uploadCode,
+        fileName: u.fileName,
+        uploadMode: u.uploadMode,
+        status: u.status,
+        totalRows: u.totalRows,
+        matchedRows: u.matchedRows,
+        unmatchedRows: u.unmatchedRows,
+        newProductsCount: u.newProductsCount ?? 0,
+        ambiguousRowsCount: u.ambiguousRowsCount ?? 0,
+        invalidRows: 0,
+        duplicateSkuRows: 0,
+        successfulRows: u.successfulRows,
+        failedRows: u.failedRows,
+        stockIncreasesCount: u.stockIncreasesCount,
+        stockDecreasesCount: u.stockDecreasesCount,
+        uploadedByEmail: u.uploadedBy.email,
+        approvedByEmail: u.approvedBy?.email ?? null,
+        confirmedAt: u.confirmedAt?.toISOString() ?? null,
+        errorSummary: u.errorSummary,
+        createdAt: u.createdAt.toISOString(),
+      }));
+    },
+    branchScope.branchId
+  );
 }
 
 export async function exportBulkUploadReportBuffer(params: {
@@ -1326,6 +1360,7 @@ export async function exportBulkUploadReportBuffer(params: {
   if (!upload) {
     throw new HttpError(404, 'Upload record not found.', 'UPLOAD_NOT_FOUND');
   }
+  assertRecordBranchAccess(params.actor, upload.branchId, 'Upload record');
 
   const Excel = await getExcelJS();
   const workbook = new Excel.Workbook();

@@ -16,8 +16,11 @@ import {
 } from 'lucide-react';
 import {
   AUTHENTIC_GALLERY_ITEMS,
+  GALLERY_CATEGORY_LABELS,
   VERIFIED_LINKS,
+  type GalleryCategorySlug,
   type GalleryPhotoDto,
+  type PublicGalleryPayloadDto,
 } from '@ruchiloka/shared';
 import { api } from '@/lib/api/endpoints';
 import {
@@ -38,6 +41,16 @@ const FALLBACK_GALLERY_PHOTOS: GalleryPhotoDto[] = AUTHENTIC_GALLERY_ITEMS.map((
 
 export function GalleryView() {
   const [photos, setPhotos] = useState<GalleryPhotoDto[]>(FALLBACK_GALLERY_PHOTOS);
+  const [categories, setCategories] = useState<PublicGalleryPayloadDto['categories']>(() =>
+    (Object.entries(GALLERY_CATEGORY_LABELS) as Array<[GalleryCategorySlug, string]>)
+      .map(([slug, label]) => ({
+        slug,
+        label,
+        count: FALLBACK_GALLERY_PHOTOS.filter((p) => p.categorySlug === slug).length,
+      }))
+      .filter((c) => c.count > 0)
+  );
+  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [zoomed, setZoomed] = useState(false);
@@ -53,6 +66,9 @@ export function GalleryView() {
         if (res.photos && res.photos.length > 0) {
           setPhotos(res.photos);
         }
+        if (res.categories && res.categories.length > 0) {
+          setCategories(res.categories);
+        }
       })
       .catch(() => {
         // Retain curated manifest fallback smoothly
@@ -66,6 +82,15 @@ export function GalleryView() {
     };
   }, []);
 
+  const filteredPhotos = React.useMemo(() => {
+    if (activeCategory === 'all') return photos;
+    return photos.filter(
+      (p) =>
+        p.categorySlug === activeCategory ||
+        Boolean(p.categories?.some((c) => c.slug === activeCategory))
+    );
+  }, [photos, activeCategory]);
+
   const rippleTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -76,7 +101,7 @@ export function GalleryView() {
 
   const openLightbox = useCallback(
     (photoId: string) => {
-      const idx = photos.findIndex((p) => p.id === photoId);
+      const idx = filteredPhotos.findIndex((p) => p.id === photoId);
       if (idx < 0) return;
       if (rippleTimerRef.current) window.clearTimeout(rippleTimerRef.current);
       const reduced =
@@ -93,7 +118,7 @@ export function GalleryView() {
         setLightboxIndex(idx);
       }, 150);
     },
-    [photos]
+    [filteredPhotos]
   );
 
   const closeLightbox = useCallback(() => {
@@ -104,18 +129,18 @@ export function GalleryView() {
   const goPrev = useCallback(() => {
     setZoomed(false);
     setLightboxIndex((curr) => {
-      if (curr === null || photos.length === 0) return null;
-      return (curr - 1 + photos.length) % photos.length;
+      if (curr === null || filteredPhotos.length === 0) return null;
+      return (curr - 1 + filteredPhotos.length) % filteredPhotos.length;
     });
-  }, [photos.length]);
+  }, [filteredPhotos.length]);
 
   const goNext = useCallback(() => {
     setZoomed(false);
     setLightboxIndex((curr) => {
-      if (curr === null || photos.length === 0) return null;
-      return (curr + 1) % photos.length;
+      if (curr === null || filteredPhotos.length === 0) return null;
+      return (curr + 1) % filteredPhotos.length;
     });
-  }, [photos.length]);
+  }, [filteredPhotos.length]);
 
   useEffect(() => {
     if (lightboxIndex === null) return;
@@ -129,7 +154,7 @@ export function GalleryView() {
   }, [lightboxIndex, closeLightbox, goPrev, goNext]);
 
   const currentPhoto =
-    lightboxIndex !== null ? photos[lightboxIndex] ?? null : null;
+    lightboxIndex !== null ? filteredPhotos[lightboxIndex] ?? null : null;
 
   return (
     <PageTransitionWrapper className="pt-32 pb-24">
@@ -181,8 +206,53 @@ export function GalleryView() {
           </div>
         </div>
 
+        {/* Dynamic Category Filter Pills */}
+        <div
+          role="tablist"
+          aria-label="Gallery category filter"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeCategory === 'all'}
+            onClick={() => {
+              setActiveCategory('all');
+              setLightboxIndex(null);
+            }}
+            className={`rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
+              activeCategory === 'all'
+                ? 'bg-dark-brown text-cream shadow-xs'
+                : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-dark-brown'
+            }`}
+          >
+            All Moments ({photos.length})
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.slug}
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === cat.slug}
+              onClick={() => {
+                setActiveCategory(cat.slug);
+                setLightboxIndex(null);
+              }}
+              className={`rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
+                activeCategory === cat.slug
+                  ? 'bg-cognac text-white shadow-xs'
+                  : 'border border-beige-border bg-ivory text-coffee hover:border-cognac hover:text-dark-brown'
+              }`}
+            >
+              {cat.label} ({cat.count})
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-coffee-muted">
-          <span>Showing all {photos.length} unified photographs from Google Business Profile &amp; @ruchilokacafe.in</span>
+          <span>
+            Showing {filteredPhotos.length} of {photos.length} unified photographs from Google Business Profile &amp; @ruchilokacafe.in
+          </span>
           <span>Click any photograph to open full-size lightbox</span>
         </div>
 
@@ -199,16 +269,23 @@ export function GalleryView() {
               />
             ))}
           </div>
-        ) : photos.length === 0 ? (
+        ) : filteredPhotos.length === 0 ? (
           <div className="rounded-3xl border border-beige-border bg-ivory p-12 text-center space-y-4">
             <Camera className="mx-auto h-10 w-10 text-cognac" />
             <h2 className="font-serif text-2xl font-semibold text-dark-brown">
-              No photographs available yet
+              No photographs in this category yet
             </h2>
+            <button
+              type="button"
+              onClick={() => setActiveCategory('all')}
+              className="rounded-full bg-dark-brown px-5 py-2 text-xs font-semibold text-cream hover:bg-coffee"
+            >
+              View All Categories
+            </button>
           </div>
         ) : (
           <div className="flex flex-wrap justify-center gap-6 lg:pb-8">
-            {photos.map((photo, idx) => {
+            {filteredPhotos.map((photo, idx) => {
               const isBroken = Boolean(failedImages[photo.id]);
               return (
                 <EditorialReveal
@@ -325,7 +402,7 @@ export function GalleryView() {
             <div className="flex items-center justify-between border-b border-beige-border px-5 py-3.5">
               <div className="min-w-0">
                 <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cognac">
-                  {(lightboxIndex ?? 0) + 1} / {photos.length}
+                  {(lightboxIndex ?? 0) + 1} / {filteredPhotos.length}
                 </span>
                 <h2 className="truncate font-serif text-lg sm:text-xl font-semibold text-dark-brown">
                   {currentPhoto.title}

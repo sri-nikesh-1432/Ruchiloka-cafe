@@ -320,6 +320,12 @@ describe('Excel/CSV Bulk Stock Uploads & Supplier Purchase Goods Receipts', () =
     prismaMock.client.staffMember.findUnique.mockResolvedValue({
       id: 'sm-p',
       userId: 'mgr-1',
+      branchId: '00000000-0000-4000-8000-000000000101',
+      branch: {
+        id: '00000000-0000-4000-8000-000000000101',
+        slug: 'kukatpally',
+        name: 'Ruchiloka Café — Kukatpally',
+      },
       roleId: 'role-mgr',
       fullName: 'Manager',
       email: 'mgr@example.com',
@@ -339,9 +345,18 @@ describe('Excel/CSV Bulk Stock Uploads & Supplier Purchase Goods Receipts', () =
 
     prismaMock.client.inventorySupplier.findUnique.mockResolvedValueOnce({
       id: '11111111-1111-4111-8111-111111111111',
+      branchId: '00000000-0000-4000-8000-000000000101',
       name: 'Deccan Supplies',
       company: 'Deccan Pvt Ltd',
     });
+
+    prismaMock.client.inventoryProduct.findMany.mockResolvedValueOnce([
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        branchId: '00000000-0000-4000-8000-000000000101',
+        purchaseCost: 85,
+      },
+    ]);
 
     prismaMock.client.inventoryPurchase.create.mockResolvedValueOnce({
       id: 'pur-draft-1',

@@ -2,10 +2,12 @@ import type {
   AdjustmentReasonDto,
   AdminSettingsDto,
   AuthUser,
+  BranchDto,
   BulkUploadMode,
   BulkUploadRecordDto,
   CartDto,
   CategoryGroupKind,
+  GalleryCategoryDto,
   GalleryPhotoDto,
   InventoryBatchDto,
   InventoryCategoryDto,
@@ -39,6 +41,11 @@ import type {
   SupplierDto,
   WebsiteReviewDto,
   WorkbookAnalysisDto,
+  WorkshopDto,
+  WorkshopIntegrationStatusDto,
+  WorkshopPassDto,
+  WorkshopPassVerificationDto,
+  WorkshopRegistrationDto,
 } from '@ruchiloka/shared';
 import { buildApiV1Url } from '@/config/urls';
 import { apiFetch } from './client';
@@ -392,6 +399,159 @@ export const api = {
         body: formData,
       });
     },
+    listGalleryCategories: () => apiFetch<GalleryCategoryDto[]>('/admin/gallery/categories'),
+    createGalleryCategory: (data: {
+      name: string;
+      slug?: string;
+      description?: string | null;
+      displayOrder?: number;
+      isActive?: boolean;
+    }) => apiFetch<GalleryCategoryDto>('/admin/gallery/categories', { method: 'POST', body: data }),
+    updateGalleryCategory: (id: string, data: Record<string, unknown>) =>
+      apiFetch<GalleryCategoryDto>(`/admin/gallery/categories/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+    deleteGalleryCategory: (id: string) =>
+      apiFetch<{ deleted: boolean; unlinkedPhotosCount: number }>(
+        `/admin/gallery/categories/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      ),
+    reorderGalleryPhotos: (ids: string[]) =>
+      apiFetch<{ reordered: number }>('/admin/gallery/reorder', {
+        method: 'POST',
+        body: { ids },
+      }),
+  },
+
+  branches: {
+    listPublic: () => apiFetch<BranchDto[]>('/branches'),
+    listAdmin: () => apiFetch<BranchDto[]>('/admin/branches'),
+    create: (data: {
+      name: string;
+      shortName: string;
+      slug?: string;
+      locationLabel: string;
+      address: string;
+      phone?: string | null;
+      email?: string | null;
+      isActive?: boolean;
+    }) => apiFetch<BranchDto>('/admin/branches', { method: 'POST', body: data }),
+    update: (id: string, data: Record<string, unknown>) =>
+      apiFetch<BranchDto>(`/admin/branches/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+  },
+
+  workshops: {
+    listPublic: (params?: { featured?: boolean; branchId?: string }) =>
+      apiFetch<WorkshopDto[]>('/workshops', {
+        query: params
+          ? {
+              featured: params.featured ? 'true' : undefined,
+              branchId: params.branchId,
+            }
+          : undefined,
+      }),
+    getPublic: (slug: string) =>
+      apiFetch<WorkshopDto>(`/workshops/${encodeURIComponent(slug)}`),
+    verifyPass: (token: string) =>
+      apiFetch<WorkshopPassVerificationDto>(
+        `/workshops/passes/verify/${encodeURIComponent(token)}`
+      ),
+    getPublicPassPdfUrl: (token: string) =>
+      buildApiV1Url(`/workshops/passes/verify/${encodeURIComponent(token)}/pdf`),
+  },
+
+  adminWorkshops: {
+    integrationStatus: () =>
+      apiFetch<WorkshopIntegrationStatusDto>('/admin/workshops/integration-status'),
+    list: (branchId?: string) =>
+      apiFetch<WorkshopDto[]>('/admin/workshops', { query: branchId ? { branchId } : undefined }),
+    create: (data: Record<string, unknown>) =>
+      apiFetch<WorkshopDto>('/admin/workshops', { method: 'POST', body: data }),
+    update: (id: string, data: Record<string, unknown>) =>
+      apiFetch<WorkshopDto>(`/admin/workshops/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+    cancel: (id: string, reason?: string) =>
+      apiFetch<{ workshop: WorkshopDto; revokedPassesCount: number }>(
+        `/admin/workshops/${encodeURIComponent(id)}/cancel`,
+        { method: 'POST', body: { reason } }
+      ),
+    uploadBanner: (file: File) => {
+      const formData = new FormData();
+      formData.append('image', file);
+      return apiFetch<{ imageUrl: string }>('/admin/workshops/upload-banner', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+    listRegistrations: (params?: {
+      workshopId?: string;
+      branchId?: string;
+      status?: string;
+    }) => apiFetch<WorkshopRegistrationDto[]>('/admin/workshops/registrations', { query: params }),
+    createRegistration: (data: Record<string, unknown>) =>
+      apiFetch<WorkshopRegistrationDto>('/admin/workshops/registrations', {
+        method: 'POST',
+        body: data,
+      }),
+    importCsv: (workshopId: string, file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      return apiFetch<{ imported: number; skippedDuplicates: number; errors: string[] }>(
+        `/admin/workshops/${encodeURIComponent(workshopId)}/import-csv`,
+        { method: 'POST', body: formData }
+      );
+    },
+    uploadProof: (regId: string, file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      return apiFetch<WorkshopRegistrationDto>(
+        `/admin/workshops/registrations/${encodeURIComponent(regId)}/upload-proof`,
+        { method: 'POST', body: formData }
+      );
+    },
+    getProofUrl: (regId: string) =>
+      buildApiV1Url(`/admin/workshops/registrations/${encodeURIComponent(regId)}/proof`),
+    approveRegistration: (
+      regId: string,
+      data: {
+        proofVerified: boolean;
+        notes?: string;
+        sendEmail?: boolean;
+        sendWhatsapp?: boolean;
+        whatsappConsent?: boolean;
+      }
+    ) =>
+      apiFetch<{
+        registration: WorkshopRegistrationDto;
+        emailResult?: { status: string; error: string | null };
+        whatsappResult?: { status: string; error: string | null };
+      }>(`/admin/workshops/registrations/${encodeURIComponent(regId)}/approve`, {
+        method: 'POST',
+        body: data,
+      }),
+    rejectRegistration: (regId: string, rejectionReason: string) =>
+      apiFetch<WorkshopRegistrationDto>(
+        `/admin/workshops/registrations/${encodeURIComponent(regId)}/reject`,
+        { method: 'POST', body: { rejectionReason } }
+      ),
+    revokePass: (passId: string, reason?: string) =>
+      apiFetch<WorkshopPassDto>(`/admin/workshops/passes/${encodeURIComponent(passId)}/revoke`, {
+        method: 'POST',
+        body: { reason },
+      }),
+    resendNotification: (passId: string, channel: 'EMAIL' | 'WHATSAPP', whatsappConsent = false) =>
+      apiFetch<{ status: string; error: string | null }>(
+        `/admin/workshops/passes/${encodeURIComponent(passId)}/resend-notification`,
+        { method: 'POST', body: { channel, whatsappConsent } }
+      ),
+    getPassPdfUrl: (passId: string) =>
+      buildApiV1Url(`/admin/workshops/passes/${encodeURIComponent(passId)}/pdf`),
   },
 
   adminAuth: {
@@ -426,11 +586,15 @@ export const api = {
   },
 
   staff: {
-    list: () => apiFetch<{ staff: StaffMemberDto[]; invitations: StaffInvitationDto[] }>('/admin/staff'),
+    list: (branchId?: string) =>
+      apiFetch<{ staff: StaffMemberDto[]; invitations: StaffInvitationDto[] }>('/admin/staff', {
+        query: branchId ? { branchId } : undefined,
+      }),
     update: (
       id: string,
       data: {
         roleId?: string;
+        branchId?: string | null;
         department?: string | null;
         phone?: string | null;
         notes?: string | null;
@@ -446,6 +610,7 @@ export const api = {
       fullName: string;
       email: string;
       roleId: string;
+      branchId?: string | null;
       phone?: string;
       department?: string;
       notes?: string;
@@ -481,6 +646,7 @@ export const api = {
         phone: string | null;
         department: string | null;
         roleName: string;
+        branchName?: string | null;
         expiresAt: string;
         hasExistingAccount: boolean;
       }>('/admin/invitations/verify', { query: { token } }),
@@ -511,7 +677,10 @@ export const api = {
   },
 
   inventory: {
-    overview: () => apiFetch<InventoryOverviewDto>('/admin/inventory/overview'),
+    overview: (branchId?: string) =>
+      apiFetch<InventoryOverviewDto>('/admin/inventory/overview', {
+        query: branchId ? { branchId } : undefined,
+      }),
     meta: (includeArchived = false) =>
       apiFetch<{ categories: InventoryCategoryDto[]; units: InventoryUnitDto[] }>(
         '/admin/inventory/meta',
@@ -554,7 +723,10 @@ export const api = {
     listProducts: (params?: {
       page?: number;
       pageSize?: number;
+      branchId?: string;
       search?: string;
+      searchMode?: 'exact' | 'starts_with';
+      startsWithLetter?: string;
       categoryId?: string;
       subcategoryId?: string;
       groupKind?: string;
@@ -570,6 +742,26 @@ export const api = {
         pageSize: number;
         totalPages: number;
       }>('/admin/inventory/products', { query: params }),
+
+    getProductsPdfUrl: (params?: {
+      branchId?: string;
+      search?: string;
+      searchMode?: 'exact' | 'starts_with';
+      startsWithLetter?: string;
+      categoryId?: string;
+      groupKind?: string;
+      health?: string;
+      active?: 'all' | 'active' | 'archived';
+      sort?: string;
+    }) => {
+      const url = new URL(buildApiV1Url('/admin/inventory/products/pdf'));
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+        });
+      }
+      return url.toString();
+    },
 
     getProduct: (id: string) =>
       apiFetch<{
@@ -610,7 +802,10 @@ export const api = {
         { method: 'POST', body: data }
       ),
 
-    listUploads: () => apiFetch<BulkUploadRecordDto[]>('/admin/inventory/uploads'),
+    listUploads: (branchId?: string) =>
+      apiFetch<BulkUploadRecordDto[]>('/admin/inventory/uploads', {
+        query: branchId ? { branchId } : undefined,
+      }),
 
     inspectBulkUpload: (file: File) => {
       const formData = new FormData();
@@ -625,6 +820,7 @@ export const api = {
       file: File,
       uploadMode: BulkUploadMode,
       options: {
+        branchId?: string;
         columnMapping?: Partial<Record<InventoryImportFieldKey, string>>;
         sheetName?: string;
         headerRowIndex?: number;
@@ -634,6 +830,9 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('uploadMode', uploadMode);
+      if (options.branchId) {
+        formData.append('branchId', options.branchId);
+      }
       if (options.columnMapping) {
         formData.append('columnMapping', JSON.stringify(options.columnMapping));
       }
@@ -676,7 +875,7 @@ export const api = {
     getUploadReportUrl: (uploadId: string, format: 'xlsx' | 'csv') =>
       `${buildApiV1Url(`/admin/inventory/uploads/${encodeURIComponent(uploadId)}/report`)}?format=${format}`,
 
-    listAlerts: (params?: { status?: string; alertType?: string }) =>
+    listAlerts: (params?: { branchId?: string; status?: string; alertType?: string }) =>
       apiFetch<StockAlertDto[]>('/admin/inventory/alerts', { query: params }),
 
     reviewAlert: (id: string, reviewNote?: string) =>
@@ -686,6 +885,7 @@ export const api = {
       }),
 
     listMovements: (params?: {
+      branchId?: string;
       page?: number;
       pageSize?: number;
       productId?: string;
@@ -705,7 +905,10 @@ export const api = {
         totalPages: number;
       }>('/admin/inventory/movements', { query: params }),
 
-    listSuppliers: () => apiFetch<SupplierDto[]>('/admin/inventory/suppliers'),
+    listSuppliers: (branchId?: string) =>
+      apiFetch<SupplierDto[]>('/admin/inventory/suppliers', {
+        query: branchId ? { branchId } : undefined,
+      }),
     createSupplier: (data: Record<string, unknown>) =>
       apiFetch<SupplierDto>('/admin/inventory/suppliers', { method: 'POST', body: data }),
     updateSupplier: (id: string, data: Record<string, unknown>) =>
@@ -714,12 +917,19 @@ export const api = {
         body: data,
       }),
 
-    getPurchaseSuggestions: () =>
-      apiFetch<PurchaseListSuggestionDto[]>('/admin/inventory/purchase-list/suggestions'),
-    getPurchaseListExportUrl: (format: 'xlsx' | 'csv') =>
-      `${buildApiV1Url('/admin/inventory/purchase-list/export')}?format=${format}`,
+    getPurchaseSuggestions: (branchId?: string) =>
+      apiFetch<PurchaseListSuggestionDto[]>('/admin/inventory/purchase-list/suggestions', {
+        query: branchId ? { branchId } : undefined,
+      }),
+    getPurchaseListExportUrl: (format: 'xlsx' | 'csv', branchId?: string) =>
+      `${buildApiV1Url('/admin/inventory/purchase-list/export')}?format=${format}${
+        branchId ? `&branchId=${encodeURIComponent(branchId)}` : ''
+      }`,
 
-    listPurchases: () => apiFetch<PurchaseDto[]>('/admin/inventory/purchases'),
+    listPurchases: (branchId?: string) =>
+      apiFetch<PurchaseDto[]>('/admin/inventory/purchases', {
+        query: branchId ? { branchId } : undefined,
+      }),
     createPurchase: (data: Record<string, unknown>) =>
       apiFetch<PurchaseDto>('/admin/inventory/purchases', { method: 'POST', body: data }),
     updatePurchaseStatus: (id: string, data: { status: 'CONFIRMED' | 'ORDERED' | 'CANCELLED'; notes?: string }) =>
@@ -755,7 +965,7 @@ export const api = {
         method: 'POST',
       }),
 
-    getReport: (params: { type: string; fromDate?: string; toDate?: string }) =>
+    getReport: (params: { type: string; branchId?: string; fromDate?: string; toDate?: string }) =>
       apiFetch<{
         reportType: string;
         title: string;
@@ -768,12 +978,14 @@ export const api = {
     getReportExportUrl: (params: {
       type: string;
       format: 'xlsx' | 'csv';
+      branchId?: string;
       fromDate?: string;
       toDate?: string;
     }) => {
       const url = new URL(buildApiV1Url('/admin/inventory/reports/export'));
       url.searchParams.set('type', params.type);
       url.searchParams.set('format', params.format);
+      if (params.branchId) url.searchParams.set('branchId', params.branchId);
       if (params.fromDate) url.searchParams.set('fromDate', params.fromDate);
       if (params.toDate) url.searchParams.set('toDate', params.toDate);
       return url.toString();

@@ -21,10 +21,11 @@ const NAV_LINKS = [
   { href: '/', label: 'Home' },
   { href: '/menu', label: 'Our Menu', hasDropdown: true },
   { href: '/about', label: 'About Us' },
-  { href: '/contact', label: 'Contact' },
   { href: '/gallery', label: 'Gallery' },
+  { href: '/workshops', label: 'Workshops' },
   { href: '/reviews', label: 'Reviews' },
   { href: '/timings', label: 'Timings' },
+  { href: '/contact', label: 'Contact' },
 ];
 
 export function Navbar() {

@@ -45,7 +45,7 @@ const ALERT_TYPE_LABELS: Record<
 };
 
 export default function InventoryAlertsPage() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId } = useApp();
   const canAdjust = canUser(user, 'inventory.adjust');
   const canReviewAlerts = canUser(user, 'inventory.alerts.review');
 
@@ -64,6 +64,7 @@ export default function InventoryAlertsPage() {
     setLoading(true);
     try {
       const list = await api.inventory.listAlerts({
+        branchId: effectiveBranchId,
         status: statusFilter,
         alertType: typeFilter || undefined,
       });
@@ -73,7 +74,7 @@ export default function InventoryAlertsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, typeFilter, pushToast]);
+  }, [effectiveBranchId, statusFilter, typeFilter, pushToast]);
 
   useEffect(() => {
     void loadAlerts();

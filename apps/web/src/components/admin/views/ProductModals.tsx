@@ -36,6 +36,7 @@ import {
 import { api } from '@/lib/api/endpoints';
 import { useApp } from '@/context/AppContext';
 import { emitInventoryChanged } from '@/lib/inventorySync';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 import { getStockHealthStyle, StockHealthBadge } from '@/components/admin/StockHealthBadge';
 
 // ---------------------------------------------------------------------------
@@ -178,7 +179,11 @@ export function StockAdjustModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-dark-brown/40 backdrop-blur-xs p-4">
+    <AdminOverlayPortal
+      variant="modal"
+      onClose={onClose}
+      ariaLabel={`Adjust stock for ${product.name}`}
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -405,7 +410,7 @@ export function StockAdjustModal({
           </div>
         </form>
       </motion.div>
-    </div>
+    </AdminOverlayPortal>
   );
 }
 
@@ -429,8 +434,11 @@ export function ProductFormModal({
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }) {
-  const { pushToast } = useApp();
+  const { user, pushToast, branches, effectiveBranchId } = useApp();
   const isEdit = Boolean(editingProduct);
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    editingProduct?.branchId ?? effectiveBranchId ?? branches[0]?.id ?? ''
+  );
 
   const primaryCats = categories.filter((c) => !c.parentId && c.isActive);
   const defaultPrimary = primaryCats[0]?.id ?? '';
@@ -518,6 +526,7 @@ export function ProductFormModal({
       } else {
         const created = await api.inventory.createProduct({
           ...basePayload,
+          branchId: selectedBranchId || undefined,
           openingQuantity: Number(openingQty || 0),
         });
         pushToast({ title: `Added Product #${created.productNumber} (${created.name}).`, tone: 'accent' });
@@ -536,7 +545,11 @@ export function ProductFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-dark-brown/40 backdrop-blur-xs p-4">
+    <AdminOverlayPortal
+      variant="modal"
+      onClose={onClose}
+      ariaLabel={isEdit ? 'Edit Product Details' : 'Add a New Product'}
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -838,7 +851,7 @@ export function ProductFormModal({
           </div>
         </form>
       </motion.div>
-    </div>
+    </AdminOverlayPortal>
   );
 }
 
@@ -935,35 +948,50 @@ export function CategoryManagerDrawer({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-dark-brown/40 backdrop-blur-xs">
-      <div className="w-full max-w-lg h-full glass-modal p-6 overflow-y-auto flex flex-col justify-between space-y-6">
-        <div className="space-y-5">
-          <div className="flex items-start justify-between gap-3 border-b border-[#DECDB6]/75 pb-4">
-            <div>
-              <div className="flex items-center gap-2 text-cognac">
-                <FolderKanban className="h-4 w-4" />
-                <span className="font-mono text-[10px] uppercase tracking-widest">
-                  Category Hierarchy
-                </span>
-              </div>
-              <h3 className="mt-1 font-serif text-2xl font-semibold text-dark-brown">
-                Manage Categories
-              </h3>
-              <p className="mt-1 text-xs text-coffee-muted">
-                Organize Food &amp; Beverages, Non-Food supplies, or add your own custom groups without breaking product history.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close category manager"
-              className="rounded-full p-1.5 text-coffee-muted hover:bg-beige"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+  const activeCount = categories.filter((c) => c.isActive).length;
+  const archivedCount = categories.length - activeCount;
 
+  return (
+    <AdminOverlayPortal
+      variant="drawer"
+      onClose={onClose}
+      ariaLabel="Manage Categories"
+    >
+      <motion.div
+        initial={{ opacity: 0.94 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.14 }}
+        className="w-full max-w-lg h-full glass-modal flex flex-col overflow-hidden shadow-2xl"
+      >
+        {/* Pinned Drawer Header (never covered by sticky page navbar) */}
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#DECDB6]/80 bg-[#FEFBF3]/95 px-6 pt-6 pb-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-cognac">
+              <FolderKanban className="h-4 w-4 shrink-0" />
+              <span className="font-mono text-[10px] uppercase tracking-widest">
+                Category Hierarchy
+              </span>
+            </div>
+            <h3 className="mt-1 font-serif text-2xl font-semibold text-dark-brown">
+              Manage Categories
+            </h3>
+            <p className="mt-1 text-xs text-coffee-muted leading-relaxed">
+              Organize Food &amp; Beverages, Cleaning &amp; Housekeeping, or add your own custom groups without breaking product history.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close category manager"
+            title="Close (Esc)"
+            className="shrink-0 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DECDB6] bg-white text-coffee hover:border-cognac hover:bg-beige hover:text-dark-brown transition-colors"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {canCreate && (
             <form onSubmit={(e) => void handleCreate(e)} className="rounded-2xl border border-[#DECDB6] bg-white/80 p-4 space-y-3">
               <p className="text-xs font-semibold text-dark-brown">Add New Category or Subcategory</p>
@@ -989,7 +1017,7 @@ export function CategoryManagerDrawer({
                     className="rounded-xl border border-[#DECDB6] bg-white px-3 py-2 text-xs text-dark-brown"
                   >
                     <option value="FOOD_BEVERAGES">Group: Food &amp; Beverages</option>
-                    <option value="NON_FOOD">Group: Non-Food</option>
+                    <option value="NON_FOOD">Group: Cleaning &amp; Housekeeping</option>
                     <option value="CUSTOM">Group: Custom Section</option>
                   </select>
                 )}
@@ -1008,7 +1036,7 @@ export function CategoryManagerDrawer({
                   disabled={busyId === 'create'}
                   className="rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold text-cream hover:bg-coffee disabled:opacity-50"
                 >
-                  Add
+                  {busyId === 'create' ? 'Adding…' : 'Add'}
                 </button>
               </div>
             </form>
@@ -1050,6 +1078,7 @@ export function CategoryManagerDrawer({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={busyId === archivingTarget.id}
                   onClick={() => setArchivingTarget(null)}
                   className="rounded-full border border-[#DECDB6] bg-white px-3.5 py-1.5 font-semibold text-coffee"
                 >
@@ -1057,10 +1086,11 @@ export function CategoryManagerDrawer({
                 </button>
                 <button
                   type="button"
+                  disabled={busyId === archivingTarget.id}
                   onClick={() => void handleArchiveConfirm()}
-                  className="rounded-full bg-[#B42318] px-4 py-1.5 font-semibold text-white"
+                  className="rounded-full bg-[#B42318] px-4 py-1.5 font-semibold text-white disabled:opacity-50"
                 >
-                  Confirm
+                  {busyId === archivingTarget.id ? 'Saving…' : 'Confirm'}
                 </button>
               </div>
             </div>
@@ -1083,18 +1113,33 @@ export function CategoryManagerDrawer({
                         <input
                           value={renameText}
                           onChange={(e) => setRenameText(e.target.value)}
-                          className="flex-1 rounded-lg border border-cognac px-2.5 py-1 text-xs"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleRenameSave(primary);
+                            }
+                          }}
+                          className="flex-1 rounded-lg border border-cognac bg-white px-2.5 py-1 text-xs"
                         />
                         <button
                           type="button"
+                          disabled={busyId === primary.id}
                           onClick={() => void handleRenameSave(primary)}
-                          className="rounded-full bg-dark-brown px-3 py-1 text-[11px] text-cream"
+                          className="rounded-full bg-dark-brown px-3 py-1 text-[11px] text-cream disabled:opacity-50"
                         >
                           Save
                         </button>
+                        <button
+                          type="button"
+                          disabled={busyId === primary.id}
+                          onClick={() => setRenamingId(null)}
+                          className="rounded-full border border-[#DECDB6] bg-white px-2.5 py-1 text-[11px] text-coffee"
+                        >
+                          Cancel
+                        </button>
                       </div>
                     ) : (
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-serif text-lg font-semibold text-dark-brown">
                           {primary.name}
                         </span>
@@ -1105,7 +1150,7 @@ export function CategoryManagerDrawer({
                     )}
 
                     {canEdit && renamingId !== primary.id && (
-                      <div className="flex items-center gap-1.5 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-[11px] shrink-0">
                         <button
                           type="button"
                           onClick={() => {
@@ -1143,18 +1188,33 @@ export function CategoryManagerDrawer({
                               <input
                                 value={renameText}
                                 onChange={(e) => setRenameText(e.target.value)}
-                                className="flex-1 rounded-lg border border-cognac px-2 py-1 text-xs"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleRenameSave(sub);
+                                  }
+                                }}
+                                className="flex-1 rounded-lg border border-cognac bg-white px-2 py-1 text-xs"
                               />
                               <button
                                 type="button"
+                                disabled={busyId === sub.id}
                                 onClick={() => void handleRenameSave(sub)}
-                                className="rounded-full bg-dark-brown px-2.5 py-1 text-[10px] text-cream"
+                                className="rounded-full bg-dark-brown px-2.5 py-1 text-[10px] text-cream disabled:opacity-50"
                               >
                                 Save
                               </button>
+                              <button
+                                type="button"
+                                disabled={busyId === sub.id}
+                                onClick={() => setRenamingId(null)}
+                                className="rounded-full border border-[#DECDB6] bg-white px-2 py-1 text-[10px] text-coffee"
+                              >
+                                Cancel
+                              </button>
                             </div>
                           ) : (
-                            <span className="text-dark-brown font-medium">
+                            <span className="text-dark-brown font-medium min-w-0 truncate">
                               {sub.name}
                               <span className="ml-1.5 font-mono text-[10px] text-coffee-muted">
                                 ({sub.productCount ?? 0})
@@ -1162,7 +1222,7 @@ export function CategoryManagerDrawer({
                             </span>
                           )}
                           {canEdit && renamingId !== sub.id && (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1176,6 +1236,7 @@ export function CategoryManagerDrawer({
                               <button
                                 type="button"
                                 onClick={() => setArchivingTarget(sub)}
+                                aria-label={sub.isActive ? `Archive ${sub.name}` : `Restore ${sub.name}`}
                                 className="text-[11px] text-coffee-muted hover:text-[#B42318]"
                               >
                                 {sub.isActive ? (
@@ -1195,8 +1256,22 @@ export function CategoryManagerDrawer({
             })}
           </div>
         </div>
-      </div>
-    </div>
+
+        {/* Pinned Drawer Footer */}
+        <div className="shrink-0 flex items-center justify-between gap-3 border-t border-[#DECDB6]/80 bg-[#FEFBF3]/95 px-6 py-3.5">
+          <span className="text-xs text-coffee-muted">
+            {activeCount} active{archivedCount > 0 ? ` · ${archivedCount} archived` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full bg-dark-brown px-5 py-2 text-xs font-semibold text-cream hover:bg-coffee transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      </motion.div>
+    </AdminOverlayPortal>
   );
 }
 
@@ -1229,11 +1304,20 @@ export function ProductDetailDrawer({
   }, [productId]);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-dark-brown/40 backdrop-blur-xs">
-      <div className="w-full max-w-xl h-full glass-modal p-6 overflow-y-auto space-y-5">
-        <div className="flex items-start justify-between gap-3 border-b border-[#DECDB6]/75 pb-4">
+    <AdminOverlayPortal
+      variant="drawer"
+      onClose={onClose}
+      ariaLabel={detail?.product.name ? `${detail.product.name} stock history` : 'Product stock history'}
+    >
+      <motion.div
+        initial={{ opacity: 0.94 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.14 }}
+        className="w-full max-w-xl h-full glass-modal flex flex-col overflow-hidden shadow-2xl"
+      >
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#DECDB6]/80 bg-[#FEFBF3]/95 px-6 pt-6 pb-4">
           {detail ? (
-            <div>
+            <div className="min-w-0">
               <span className="font-mono text-[11px] uppercase tracking-wider text-cognac">
                 Product #{detail.product.productNumber} · {detail.product.companyName}
               </span>
@@ -1255,12 +1339,14 @@ export function ProductDetailDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close product history"
-            className="rounded-full p-1.5 text-coffee-muted hover:bg-beige"
+            title="Close (Esc)"
+            className="shrink-0 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DECDB6] bg-white text-coffee hover:border-cognac hover:bg-beige hover:text-dark-brown transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
         {loading || !detail ? (
           <div className="py-12 text-center text-xs text-coffee-muted">
             Loading product history…
@@ -1336,8 +1422,9 @@ export function ProductDetailDrawer({
             </div>
           </>
         )}
-      </div>
-    </div>
+        </div>
+      </motion.div>
+    </AdminOverlayPortal>
   );
 }
 
@@ -1453,8 +1540,17 @@ export function EveningCountModal({
     }
   };
 
+  const handleClose = () => {
+    if (updatedCount > 0) void onSuccess();
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-dark-brown/40 backdrop-blur-xs p-4">
+    <AdminOverlayPortal
+      variant="modal"
+      onClose={handleClose}
+      ariaLabel="60-second evening shelf count"
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1472,10 +1568,7 @@ export function EveningCountModal({
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (updatedCount > 0) void onSuccess();
-              onClose();
-            }}
+            onClick={handleClose}
             aria-label="Close evening shelf count"
             className="rounded-full p-1.5 text-coffee-muted hover:bg-beige"
           >
@@ -1498,7 +1591,7 @@ export function EveningCountModal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="rounded-full bg-dark-brown px-6 py-2.5 text-xs font-semibold text-cream hover:bg-coffee"
             >
               Done
@@ -1604,6 +1697,6 @@ export function EveningCountModal({
           </div>
         )}
       </motion.div>
-    </div>
+    </AdminOverlayPortal>
   );
 }

@@ -7,6 +7,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 
 interface PermissionItemMeta {
   id: string;
@@ -315,7 +316,11 @@ export default function RolesPermissionsPage() {
 
       {/* Create Custom Role Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/45 p-4 backdrop-blur-[1px]">
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setCreateOpen(false)}
+          ariaLabel="Create Custom Role"
+        >
           <form
             onSubmit={(e) => void handleCreateCustomRole(e)}
             className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-[#DECDB6] bg-[#FEFBF3] p-6 shadow-xl"
@@ -410,7 +415,7 @@ export default function RolesPermissionsPage() {
               </button>
             </div>
           </form>
-        </div>
+        </AdminOverlayPortal>
       )}
     </AdminShell>
   );

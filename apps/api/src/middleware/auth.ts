@@ -51,6 +51,7 @@ export async function loadStaffAccessForUser(user: {
     return smApi.findUnique({
       where: { userId: user.id },
       include: {
+        branch: true,
         role: {
           include: {
             permissions: {
@@ -82,6 +83,7 @@ export async function loadStaffAccessForUser(user: {
       overrides: overridePairs,
     });
 
+    const memberBranch = (member as { branch?: { id: string; slug: string; shortName?: string; name: string } | null }).branch;
     return {
       staffStatus: StaffStatus.ACTIVE,
       staff: {
@@ -91,6 +93,9 @@ export async function loadStaffAccessForUser(user: {
         roleName: member.role.name,
         isSuperAdmin: member.role.isSuperAdmin,
         status: member.status,
+        branchId: member.role.isSuperAdmin ? null : (member.branchId ?? memberBranch?.id ?? '00000000-0000-4000-8000-000000000101'),
+        branchSlug: member.role.isSuperAdmin ? null : (memberBranch?.slug ?? 'kukatpally'),
+        branchName: member.role.isSuperAdmin ? 'All Branches' : (memberBranch?.shortName ?? memberBranch?.name ?? 'Kukatpally'),
         department: member.department,
         permissions,
       },
@@ -108,6 +113,9 @@ export async function loadStaffAccessForUser(user: {
         roleName: 'Owner / Super Admin',
         isSuperAdmin: true,
         status: 'ACTIVE',
+        branchId: null,
+        branchSlug: null,
+        branchName: 'All Branches',
         department: 'Management',
         permissions: [...ALL_PERMISSION_KEYS],
       },
@@ -127,14 +135,16 @@ export async function attachSession(req: Request, _res: Response, next: NextFunc
     }
 
     const tokenHash = sha256Hex(rawToken);
-    const session = await prisma.session.findUnique({
-      where: { tokenHash },
-      include: { user: true },
-    });
+    const session = await runWithSystemRls((tx) =>
+      tx.session.findUnique({
+        where: { tokenHash },
+        include: { user: true },
+      })
+    );
 
     if (!session || session.expiresAt.getTime() <= Date.now()) {
       if (session) {
-        await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
+        await runWithSystemRls((tx) => tx.session.delete({ where: { id: session.id } })).catch(() => undefined);
       }
       req.currentUser = null;
       next();
@@ -142,7 +152,7 @@ export async function attachSession(req: Request, _res: Response, next: NextFunc
     }
 
     if (session.user.isActive === false) {
-      await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
+      await runWithSystemRls((tx) => tx.session.delete({ where: { id: session.id } })).catch(() => undefined);
       req.currentUser = null;
       next();
       return;

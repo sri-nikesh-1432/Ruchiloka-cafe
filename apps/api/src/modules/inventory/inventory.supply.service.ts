@@ -20,6 +20,11 @@ import {
   type PurchaseListSuggestionDto,
   type SupplierDto,
 } from '@ruchiloka/shared';
+import {
+  assertRecordBranchAccess,
+  resolveAuthorizedBranchScope,
+  resolveWriteBranchId,
+} from '../../lib/branchScope';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext } from '../../lib/rlsContext';
 import type { AuthenticatedRequestUser } from '../../middleware/auth';
@@ -30,34 +35,49 @@ function canViewCosts(actor: AuthenticatedRequestUser): boolean {
   return Boolean(actor.staff?.isSuperAdmin || hasPermission(actor.staff?.permissions, 'inventory.cost.view'));
 }
 
-export async function listInventorySuppliers(actor: AuthenticatedRequestUser): Promise<SupplierDto[]> {
-  return runWithRbacContext(actor, async (tx) => {
-    const suppliers = await tx.inventorySupplier.findMany({
-      include: { _count: { select: { products: true, purchases: true } } },
-      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
-    });
+export async function listInventorySuppliers(
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
+): Promise<SupplierDto[]> {
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const suppliers = await tx.inventorySupplier.findMany({
+        where: branchScope.branchId ? { branchId: branchScope.branchId } : undefined,
+        include: {
+          branch: { select: { name: true } },
+          _count: { select: { products: true, purchases: true } },
+        },
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+      });
 
-    return suppliers.map((s) => ({
-      id: s.id,
-      name: s.name,
-      company: s.company,
-      contactPerson: s.contactPerson,
-      phone: s.phone,
-      email: s.email,
-      address: s.address,
-      gstin: s.gstin,
-      notes: s.notes,
-      isActive: s.isActive,
-      productCount: s._count.products,
-      purchaseCount: s._count.purchases,
-      createdAt: s.createdAt.toISOString(),
-    }));
-  });
+      return suppliers.map((s: any) => ({
+        id: s.id,
+        branchId: s.branchId ?? null,
+        branchName: s.branch?.name ?? null,
+        name: s.name,
+        company: s.company,
+        contactPerson: s.contactPerson,
+        phone: s.phone,
+        email: s.email,
+        address: s.address,
+        gstin: s.gstin,
+        notes: s.notes,
+        isActive: s.isActive,
+        productCount: s._count.products,
+        purchaseCount: s._count.purchases,
+        createdAt: s.createdAt.toISOString(),
+      }));
+    },
+    branchScope.branchId
+  );
 }
 
 export async function createInventorySupplier(params: {
   actor: AuthenticatedRequestUser;
   input: {
+    branchId?: string | null;
     name: string;
     company: string;
     contactPerson?: string;
@@ -70,10 +90,14 @@ export async function createInventorySupplier(params: {
   };
   ipAddress?: string;
 }): Promise<SupplierDto> {
-  return runWithRbacContext(params.actor, async (tx) => {
-    const created = await tx.inventorySupplier.create({
-      data: {
-        name: params.input.name,
+  const writeBranchId = resolveWriteBranchId(params.actor, params.input.branchId);
+  return runWithRbacContext(
+    params.actor,
+    async (tx) => {
+      const created = await tx.inventorySupplier.create({
+        data: {
+          branchId: writeBranchId,
+          name: params.input.name,
         company: params.input.company,
         contactPerson: params.input.contactPerson || null,
         phone: params.input.phone,
@@ -89,15 +113,17 @@ export async function createInventorySupplier(params: {
     await recordAuditLog({
       actorUserId: params.actor.id,
       actorEmail: params.actor.email,
+      branchId: writeBranchId,
       action: 'INVENTORY_SUPPLIER_CREATED',
       entityType: 'InventorySupplier',
       entityId: created.id,
-      metadata: { name: created.name, company: created.company },
+      metadata: { name: created.name, company: created.company, branchId: writeBranchId },
       ipAddress: params.ipAddress,
     });
 
     return {
       id: created.id,
+      branchId: (created as { branchId?: string | null }).branchId ?? writeBranchId,
       name: created.name,
       company: created.company,
       contactPerson: created.contactPerson,
@@ -111,7 +137,9 @@ export async function createInventorySupplier(params: {
       purchaseCount: created._count.purchases,
       createdAt: created.createdAt.toISOString(),
     };
-  });
+  },
+  writeBranchId
+  );
 }
 
 export async function updateInventorySupplier(params: {
@@ -125,6 +153,7 @@ export async function updateInventorySupplier(params: {
     if (!existing) {
       throw new HttpError(404, 'Supplier not found.', 'SUPPLIER_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, existing.branchId, 'Supplier');
 
     const updated = await tx.inventorySupplier.update({
       where: { id: params.supplierId },
@@ -172,6 +201,7 @@ export async function updateInventorySupplier(params: {
 }
 
 const PURCHASE_INCLUDE = {
+  branch: { select: { name: true } },
   supplier: true,
   createdBy: { select: { email: true } },
   confirmedBy: { select: { email: true } },
@@ -201,6 +231,8 @@ const PURCHASE_INCLUDE = {
 function mapPurchaseDto(row: any, includeCosts: boolean): PurchaseDto {
   return {
     id: row.id,
+    branchId: row.branchId ?? null,
+    branchName: row.branch?.name ?? null,
     purchaseNumber: row.purchaseNumber,
     purchaseTitle: row.purchaseTitle ?? null,
     supplierId: row.supplierId ?? null,
@@ -285,28 +317,34 @@ function mapPurchaseDto(row: any, includeCosts: boolean): PurchaseDto {
 }
 
 export async function getPurchaseListSuggestions(
-  actor: AuthenticatedRequestUser
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
 ): Promise<PurchaseListSuggestionDto[]> {
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
+  const branchFilter = branchScope.branchId ? { branchId: branchScope.branchId } : {};
   const includeCosts = canViewCosts(actor);
-  return runWithRbacContext(actor, async (tx) => {
-    const [products, openPurchases] = await Promise.all([
-      tx.inventoryProduct.findMany({
-        where: { isActive: true },
-        include: {
-          ...PRODUCT_INCLUDE,
-          category: { include: { parent: true } },
-        },
-        orderBy: [{ productNumber: 'asc' }, { name: 'asc' }],
-      }),
-      tx.inventoryPurchase.findMany({
-        where: {
-          status: {
-            in: [PurchaseStatus.CONFIRMED, PurchaseStatus.ORDERED, PurchaseStatus.PARTIALLY_RECEIVED],
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const [products, openPurchases] = await Promise.all([
+        tx.inventoryProduct.findMany({
+          where: { ...branchFilter, isActive: true },
+          include: {
+            ...PRODUCT_INCLUDE,
+            category: { include: { parent: true } },
           },
-        },
-        include: { items: true },
-      }),
-    ]);
+          orderBy: [{ productNumber: 'asc' }, { name: 'asc' }],
+        }),
+        tx.inventoryPurchase.findMany({
+          where: {
+            ...branchFilter,
+            status: {
+              in: [PurchaseStatus.CONFIRMED, PurchaseStatus.ORDERED, PurchaseStatus.PARTIALLY_RECEIVED],
+            },
+          },
+          include: { items: true },
+        }),
+      ]);
 
     const pendingByProductMilli = new Map<string, number>();
     for (const pur of openPurchases) {
@@ -387,15 +425,18 @@ export async function getPurchaseListSuggestions(
     });
 
     return suggestions;
-  });
+  },
+  branchScope.branchId
+  );
 }
 
 export async function exportPurchaseListFile(params: {
   actor: AuthenticatedRequestUser;
   format: 'xlsx' | 'csv';
+  branchId?: string;
 }): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
   const includeCosts = canViewCosts(params.actor);
-  const suggestions = await getPurchaseListSuggestions(params.actor);
+  const suggestions = await getPurchaseListSuggestions(params.actor, params.branchId);
   const Excel = (await import('exceljs')).default ?? (await import('exceljs'));
   const workbook = new Excel.Workbook();
   const sheet = workbook.addWorksheet('Purchase List');
@@ -423,7 +464,12 @@ export async function exportPurchaseListFile(params: {
 
   for (const s of suggestions) {
     sheet.addRow({
-      group: s.categoryGroupKind === 'NON_FOOD' ? 'Non-Food' : s.categoryGroupKind === 'FOOD_BEVERAGES' ? 'Food & Beverages' : s.categoryName,
+      group:
+        s.categoryGroupKind === 'NON_FOOD'
+          ? 'Cleaning & Housekeeping'
+          : s.categoryGroupKind === 'FOOD_BEVERAGES'
+            ? 'Food & Beverages'
+            : s.categoryName,
       productNumber: s.productNumber,
       companyName: s.companyName,
       productName: s.productName,
@@ -600,6 +646,7 @@ async function applyPurchaseReceiptLinesInTx(
 
       await tx.inventoryBatch.create({
         data: {
+          branchId: purchase.branchId ?? product.branchId ?? null,
           productId: product.id,
           supplierId: purchase.supplierId ?? null,
           purchaseId: purchase.id,
@@ -618,6 +665,7 @@ async function applyPurchaseReceiptLinesInTx(
 
       await tx.inventoryStockMovement.create({
         data: {
+          branchId: purchase.branchId ?? product.branchId ?? null,
           productId: product.id,
           productNameSnapshot: product.name,
           companyNameSnapshot: product.companyName,
@@ -727,6 +775,7 @@ async function applyPurchaseReceiptLinesInTx(
 
       splitPurchaseRow = await tx.inventoryPurchase.create({
         data: {
+          branchId: purchase.branchId ?? null,
           purchaseNumber: splitNum,
           purchaseTitle: `Missing items from ${purchase.purchaseNumber}`,
           supplierId: null,
@@ -788,21 +837,31 @@ async function applyPurchaseReceiptLinesInTx(
   return { splitPurchaseRow };
 }
 
-export async function listInventoryPurchases(actor: AuthenticatedRequestUser): Promise<PurchaseDto[]> {
+export async function listInventoryPurchases(
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
+): Promise<PurchaseDto[]> {
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
   const includeCosts = canViewCosts(actor);
-  return runWithRbacContext(actor, async (tx) => {
-    const rows = await tx.inventoryPurchase.findMany({
-      include: PURCHASE_INCLUDE,
-      orderBy: { createdAt: 'desc' },
-      take: 80,
-    });
-    return rows.map((r) => mapPurchaseDto(r, includeCosts));
-  });
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const rows = await tx.inventoryPurchase.findMany({
+        where: branchScope.branchId ? { branchId: branchScope.branchId } : undefined,
+        include: PURCHASE_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: 80,
+      });
+      return rows.map((r) => mapPurchaseDto(r, includeCosts));
+    },
+    branchScope.branchId
+  );
 }
 
 export async function createInventoryPurchase(params: {
   actor: AuthenticatedRequestUser;
   input: {
+    branchId?: string | null;
     supplierId?: string | null;
     purchaseTitle?: string;
     invoiceNumber?: string;
@@ -822,29 +881,53 @@ export async function createInventoryPurchase(params: {
   ipAddress?: string;
 }): Promise<PurchaseDto> {
   const { actor, input } = params;
+  const writeBranchId = resolveWriteBranchId(actor, input.branchId);
   const includeCosts = canViewCosts(actor);
 
-  return runWithRbacContext(actor, async (tx) => {
-    let supplierId: string | null = null;
-    if (input.supplierId) {
-      const supplier = await tx.inventorySupplier.findUnique({ where: { id: input.supplierId } });
-      if (!supplier) {
-        throw new HttpError(404, 'Selected supplier not found.', 'SUPPLIER_NOT_FOUND');
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      let supplierId: string | null = null;
+      if (input.supplierId) {
+        const supplier = await tx.inventorySupplier.findUnique({ where: { id: input.supplierId } });
+        if (!supplier) {
+          throw new HttpError(404, 'Selected supplier not found.', 'SUPPLIER_NOT_FOUND');
+        }
+        assertRecordBranchAccess(actor, supplier.branchId, 'Selected supplier');
+        if (supplier.branchId && supplier.branchId !== writeBranchId) {
+          throw new HttpError(
+            403,
+            'Selected supplier belongs to a different branch.',
+            'BRANCH_ACCESS_DENIED'
+          );
+        }
+        supplierId = supplier.id;
       }
-      supplierId = supplier.id;
-    }
 
-    const needsCostLookup = input.items.some((it) => it.unitCost === undefined);
-    const productCostMap = new Map<string, number>();
-    if (needsCostLookup) {
       const prods = await tx.inventoryProduct.findMany({
         where: { id: { in: input.items.map((it) => it.productId) } },
-        select: { id: true, purchaseCost: true },
+        select: { id: true, branchId: true, purchaseCost: true },
       });
+      const productCostMap = new Map<string, number>();
+      const productBranchMap = new Map<string, string | null>();
       for (const p of prods) {
         productCostMap.set(p.id, toNum(p.purchaseCost));
+        productBranchMap.set(p.id, (p as { branchId?: string | null }).branchId ?? null);
       }
-    }
+      for (const it of input.items) {
+        if (!productBranchMap.has(it.productId)) {
+          throw new HttpError(404, 'One or more ordered products were not found.', 'PRODUCT_NOT_FOUND');
+        }
+        const prodBranchId = productBranchMap.get(it.productId);
+        assertRecordBranchAccess(actor, prodBranchId, 'Ordered product');
+        if (prodBranchId && prodBranchId !== writeBranchId) {
+          throw new HttpError(
+            403,
+            'All products in a purchase order must belong to the target branch.',
+            'BRANCH_ACCESS_DENIED'
+          );
+        }
+      }
 
     const lineTotals: number[] = [];
     const preparedItems = input.items.map((item) => {
@@ -879,6 +962,7 @@ export async function createInventoryPurchase(params: {
 
     const created = await tx.inventoryPurchase.create({
       data: {
+        branchId: writeBranchId,
         purchaseNumber,
         purchaseTitle: input.purchaseTitle?.trim() || null,
         supplierId,
@@ -940,7 +1024,9 @@ export async function createInventoryPurchase(params: {
     });
 
     return mapPurchaseDto(finalPurchase, includeCosts);
-  });
+  },
+  writeBranchId
+  );
 }
 
 export async function updatePurchaseStatus(params: {
@@ -960,6 +1046,7 @@ export async function updatePurchaseStatus(params: {
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, existing.branchId, 'Purchase order');
 
     if (existing.status === PurchaseStatus.RECEIVED || existing.status === PurchaseStatus.CANCELLED) {
       throw new HttpError(
@@ -1037,6 +1124,7 @@ export async function receivePurchaseStock(params: {
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
     }
+    assertRecordBranchAccess(actor, existing.branchId, 'Purchase order');
     if (existing.status === PurchaseStatus.CANCELLED) {
       throw new HttpError(409, 'Cancelled purchase orders cannot receive stock.', 'PURCHASE_CANCELLED');
     }
@@ -1109,6 +1197,7 @@ export async function confirmPurchaseReceipt(params: {
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.', 'PURCHASE_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, existing.branchId, 'Purchase order');
     if (existing.status === PurchaseStatus.RECEIVED || existing.status === PurchaseStatus.CANCELLED) {
       throw new HttpError(
         409,
@@ -1186,9 +1275,12 @@ export interface InventoryReportPayload {
 export async function generateInventoryReportData(params: {
   actor: AuthenticatedRequestUser;
   reportType: InventoryReportType;
+  branchId?: string;
   fromDate?: string;
   toDate?: string;
 }): Promise<InventoryReportPayload> {
+  const branchScope = resolveAuthorizedBranchScope(params.actor, params.branchId);
+  const branchFilter = branchScope.branchId ? { branchId: branchScope.branchId } : {};
   const includeCosts = canViewCosts(params.actor);
   if (params.reportType === 'stock_valuation' && !includeCosts) {
     throw new HttpError(
@@ -1217,7 +1309,7 @@ export async function generateInventoryReportData(params: {
       params.reportType === 'out_of_stock'
     ) {
       const products = await tx.inventoryProduct.findMany({
-        where: { isActive: true },
+        where: { ...branchFilter, isActive: true },
         include: { category: true, unit: true, primarySupplier: true },
         orderBy: [{ category: { displayOrder: 'asc' } }, { name: 'asc' }],
       });
@@ -1310,6 +1402,7 @@ export async function generateInventoryReportData(params: {
       const isAdjustOnly = params.reportType === 'adjustments';
       const movements = await tx.inventoryStockMovement.findMany({
         where: {
+          ...branchFilter,
           ...(dateFilter ? { createdAt: dateFilter } : {}),
           ...(isAdjustOnly
             ? {
@@ -1405,7 +1498,10 @@ export async function generateInventoryReportData(params: {
 
     if (params.reportType === 'purchase_history') {
       const purchases = await tx.inventoryPurchase.findMany({
-        where: dateFilter ? { purchaseDate: dateFilter } : undefined,
+        where: {
+          ...branchFilter,
+          ...(dateFilter ? { purchaseDate: dateFilter } : {}),
+        },
         include: { supplier: true, items: true },
         orderBy: { purchaseDate: 'desc' },
         take: 500,
@@ -1455,6 +1551,7 @@ export async function generateInventoryReportData(params: {
 
       const batches = await tx.inventoryBatch.findMany({
         where: {
+          ...branchFilter,
           quantityRemaining: { gt: 0 },
           expiryDate: { not: null },
         },
@@ -1502,7 +1599,10 @@ export async function generateInventoryReportData(params: {
 
     // upload_history
     const uploads = await tx.inventoryUpload.findMany({
-      where: dateFilter ? { createdAt: dateFilter } : undefined,
+      where: {
+        ...branchFilter,
+        ...(dateFilter ? { createdAt: dateFilter } : {}),
+      },
       include: { uploadedBy: { select: { email: true } } },
       orderBy: { createdAt: 'desc' },
       take: 300,
@@ -1536,13 +1636,16 @@ export async function generateInventoryReportData(params: {
       })),
       summary: { 'Total Bulk Uploads': uploads.length },
     };
-  });
+  },
+  branchScope.branchId
+  );
 }
 
 export async function exportInventoryReportFile(params: {
   actor: AuthenticatedRequestUser;
   reportType: InventoryReportType;
   format: 'xlsx' | 'csv';
+  branchId?: string;
   fromDate?: string;
   toDate?: string;
 }): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {

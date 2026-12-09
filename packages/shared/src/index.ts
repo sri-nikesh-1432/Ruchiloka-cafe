@@ -1,4 +1,5 @@
 export * from './business';
+export * from './branches';
 export * from './ist';
 export * from './schemas';
 export * from './types';
@@ -7,6 +8,7 @@ export * from './rbac';
 export * from './inventory';
 export * from './inventorySchemas';
 export * from './inventoryTypes';
+export * from './workshops';
 export * from './cmsTypes';
 export * from './cmsSchemas';
 export * from './cmsDefaults';

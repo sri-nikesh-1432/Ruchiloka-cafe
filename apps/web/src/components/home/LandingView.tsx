@@ -33,6 +33,7 @@ import {
   VERIFIED_LINKS,
   type AuthenticGallerySeedItem,
   type MenuItemDto,
+  type WorkshopDto,
 } from '@ruchiloka/shared';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
@@ -142,6 +143,7 @@ export function LandingView() {
   const prefersReduced = useSafeReducedMotion();
 
   const [highlights, setHighlights] = useState<MenuItemDto[]>([]);
+  const [featuredWorkshops, setFeaturedWorkshops] = useState<WorkshopDto[]>([]);
   const [loadingHighlights, setLoadingHighlights] = useState(true);
   const [inspectItem, setInspectItem] = useState<MenuItemDto | null>(null);
   const [lightboxList, setLightboxList] = useState<AuthenticGallerySeedItem[]>([]);
@@ -300,6 +302,15 @@ export function LandingView() {
       .finally(() => {
         if (!cancelled) setLoadingHighlights(false);
       });
+
+    api.workshops
+      .listPublic()
+      .then((list) => {
+        if (cancelled) return;
+        const featured = list.filter((w) => w.isFeatured);
+        setFeaturedWorkshops((featured.length > 0 ? featured : list).slice(0, 3));
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -1070,6 +1081,94 @@ export function LandingView() {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* SECTION 8B: COURTYARD WORKSHOPS & COMMUNITY SESSIONS */}
+      <section className="py-16 sm:py-20 bg-ivory border-y border-beige-border/70">
+        <div className="editorial-container space-y-8">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="space-y-2 max-w-2xl">
+              <span className="editorial-kicker">Ruchiloka Experiences</span>
+              <h2 className="editorial-heading">Workshops &amp; Courtyard Sessions</h2>
+              <p className="text-sm text-coffee-muted">
+                Join filter-coffee tastings, seasonal kitchen workshops, and weekend creative gatherings across our Kukatpally and Miyapur cafés.
+              </p>
+            </div>
+            <Link
+              href="/workshops"
+              className="btn-espresso inline-flex items-center gap-2 text-xs self-start sm:self-auto"
+            >
+              <span>Explore Workshops</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          {featuredWorkshops.length > 0 ? (
+            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {featuredWorkshops.map((ws) => (
+                <Link
+                  key={ws.id}
+                  href={`/workshops?slug=${encodeURIComponent(ws.slug)}`}
+                  className="group flex flex-col justify-between rounded-[1.75rem] border border-beige-border bg-cream p-6 shadow-editorial transition-all hover:border-cognac"
+                >
+                  <div className="space-y-3">
+                    {ws.bannerImageUrl && (
+                      <div className="overflow-hidden rounded-2xl border border-beige-border bg-beige-soft aspect-[16/9]">
+                        <img
+                          src={ws.bannerImageUrl}
+                          alt={ws.title}
+                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-cognac">
+                      <span>{ws.branchName || 'Ruchiloka Café'}</span>
+                      <span>
+                        {ws.isFull
+                          ? 'Full'
+                          : ws.isExpired
+                            ? 'Ended'
+                            : `${ws.remainingSeats} seats left`}
+                      </span>
+                    </div>
+                    <h3 className="font-serif text-xl font-semibold text-dark-brown group-hover:text-cognac transition-colors">
+                      {ws.title}
+                    </h3>
+                    <p className="text-xs leading-relaxed text-coffee-muted line-clamp-2">
+                      {ws.shortDescription}
+                    </p>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between border-t border-beige-border/70 pt-3 text-xs font-medium text-coffee">
+                    <span>
+                      {ws.workshopDate} · {ws.startTime}
+                    </span>
+                    <span className="font-mono font-bold text-dark-brown">
+                      {ws.feeInr > 0 ? `₹${ws.feeInr}` : 'Free'}
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-[2rem] border border-beige-border bg-cream p-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="space-y-1">
+                <p className="font-serif text-xl font-semibold text-dark-brown">
+                  Upcoming Café Gatherings &amp; Handcraft Sessions
+                </p>
+                <p className="text-xs text-coffee-muted">
+                  Check the live workshop schedule to register via Google Form and receive your verified digital entry pass.
+                </p>
+              </div>
+              <Link
+                href="/workshops"
+                className="inline-flex items-center gap-2 rounded-full border border-beige-dark bg-ivory px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-dark-brown hover:border-cognac"
+              >
+                <span>View Workshop Schedule</span>
+                <ArrowUpRight className="h-3.5 w-3.5 text-cognac" />
+              </Link>
+            </div>
+          )}
         </div>
       </section>
 

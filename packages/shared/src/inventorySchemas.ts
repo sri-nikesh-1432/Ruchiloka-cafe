@@ -127,6 +127,7 @@ export const InviteStaffSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name is required').max(100),
   email: z.string().trim().email('Valid email address is required').toLowerCase(),
   roleId: z.string().uuid('Select a valid role'),
+  branchId: z.string().uuid('Select a valid branch').optional().nullable(),
   phone: z
     .string()
     .trim()
@@ -155,6 +156,7 @@ export const AcceptStaffInviteSchema = z.object({
 export const UpdateStaffMemberSchema = z
   .object({
     roleId: z.string().uuid().optional(),
+    branchId: z.string().uuid().optional().nullable(),
     department: z.string().trim().max(80).optional().nullable(),
     phone: z
       .string()
@@ -212,7 +214,10 @@ export const CreateInventoryUnitSchema = z.object({
   allowDecimal: z.boolean().default(false),
 });
 
+export const InventorySearchModeSchema = z.enum(['exact', 'starts_with']).default('exact');
+
 export const CreateInventoryProductSchema = z.object({
+  branchId: z.string().uuid().optional(),
   name: z.string().trim().min(2, 'Product name is required').max(140),
   sku: z
     .string()
@@ -339,6 +344,7 @@ export const BulkUploadConfirmSchema = z.object({
 });
 
 export const CreateSupplierSchema = z.object({
+  branchId: z.string().uuid().optional(),
   name: z.string().trim().min(2, 'Supplier name is required').max(120),
   company: z.string().trim().min(1, 'Company name is required').max(140),
   contactPerson: z.string().trim().max(100).optional().or(z.literal('')),
@@ -356,6 +362,7 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().refine(
 );
 
 export const CreatePurchaseSchema = z.object({
+  branchId: z.string().uuid().optional(),
   purchaseTitle: z.string().trim().max(140).optional().or(z.literal('')),
   supplierId: z.string().uuid('Select a supplier').optional().nullable().or(z.literal('')),
   invoiceNumber: z.string().trim().max(80).optional().or(z.literal('')),

@@ -74,7 +74,7 @@ function mappingFromSuggestions(suggestions: ImportColumnSuggestionDto[]) {
 }
 
 export function BulkUploadView() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId, branches, activeBranchScope } = useApp();
   const canApprove = canUser(user, 'inventory.upload.approve');
   const canCreateProducts = canUser(user, 'inventory.create');
 
@@ -107,12 +107,12 @@ export function BulkUploadView() {
 
   const loadHistory = useCallback(async () => {
     try {
-      const list = await api.inventory.listUploads();
+      const list = await api.inventory.listUploads(effectiveBranchId);
       setHistory(list);
     } catch {
       // silent
     }
-  }, []);
+  }, [effectiveBranchId]);
 
   useEffect(() => {
     void loadHistory();
@@ -226,7 +226,11 @@ export function BulkUploadView() {
     setPreviewing(true);
     setConfirmedBatch(null);
     try {
+      const targetBranchId =
+        effectiveBranchId ??
+        (user?.staff?.isSuperAdmin && activeBranchScope === 'ALL' ? branches[0]?.id : undefined);
       const res = await api.inventory.previewBulkUpload(selectedFile, uploadMode, {
+        branchId: targetBranchId,
         columnMapping,
         sheetName,
         headerRowIndex: effectiveHeaderRow,

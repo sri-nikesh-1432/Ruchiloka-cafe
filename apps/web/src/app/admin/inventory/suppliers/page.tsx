@@ -17,6 +17,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 
 interface SupplierFormState {
   name: string;
@@ -43,7 +44,7 @@ const EMPTY_FORM: SupplierFormState = {
 };
 
 export default function InventorySuppliersPage() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId, branches, activeBranchScope } = useApp();
   const canManage = canUser(user, 'inventory.suppliers.manage');
 
   const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
@@ -59,14 +60,14 @@ export default function InventorySuppliersPage() {
   const loadSuppliers = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await api.inventory.listSuppliers();
+      const list = await api.inventory.listSuppliers(effectiveBranchId);
       setSuppliers(list);
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Unable to load suppliers', tone: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [effectiveBranchId, pushToast]);
 
   useEffect(() => {
     void loadSuppliers();
@@ -114,7 +115,12 @@ export default function InventorySuppliersPage() {
         await api.inventory.updateSupplier(editingSupplier.id, payload);
         pushToast({ title: `Updated vendor "${payload.name}"`, tone: 'accent' });
       } else {
-        await api.inventory.createSupplier(payload);
+        await api.inventory.createSupplier({
+          ...payload,
+          branchId:
+            effectiveBranchId ??
+            (user?.staff?.isSuperAdmin && activeBranchScope === 'ALL' ? branches[0]?.id : undefined),
+        });
         pushToast({ title: `Added vendor "${payload.name}"`, tone: 'accent' });
       }
       setModalOpen(false);
@@ -289,7 +295,11 @@ export default function InventorySuppliersPage() {
 
       {/* Create / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/45 p-4 backdrop-blur-[1px]">
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setModalOpen(false)}
+          ariaLabel={editingSupplier ? `Edit ${editingSupplier.name}` : 'Add New Supplier'}
+        >
           <form
             onSubmit={(e) => void handleSubmit(e)}
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[#DECDB6] bg-[#FEFBF3] p-6 shadow-xl"
@@ -436,7 +446,7 @@ export default function InventorySuppliersPage() {
               </button>
             </div>
           </form>
-        </div>
+        </AdminOverlayPortal>
       )}
     </AdminShell>
   );

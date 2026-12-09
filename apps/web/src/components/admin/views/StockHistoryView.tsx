@@ -26,7 +26,7 @@ function getDateBucketLabel(isoDate: string): 'Today' | 'Yesterday' | 'Earlier D
 }
 
 export function StockHistoryView() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId } = useApp();
   const canReports = canUser(user, 'inventory.reports.view');
 
   const [movements, setMovements] = useState<StockMovementDto[]>([]);
@@ -53,6 +53,7 @@ export function StockHistoryView() {
     setLoading(true);
     try {
       const res = await api.inventory.listMovements({
+        branchId: effectiveBranchId,
         page,
         pageSize: 30,
         search: search.trim() || undefined,
@@ -72,7 +73,7 @@ export function StockHistoryView() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, categoryId, reason, fromDate, toDate, pushToast]);
+  }, [effectiveBranchId, page, search, categoryId, reason, fromDate, toDate, pushToast]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -109,6 +110,7 @@ export function StockHistoryView() {
               window.location.href = api.inventory.getReportExportUrl({
                 type: 'movement_history',
                 format: 'xlsx',
+                branchId: effectiveBranchId,
                 fromDate: fromDate || undefined,
                 toDate: toDate || undefined,
               });

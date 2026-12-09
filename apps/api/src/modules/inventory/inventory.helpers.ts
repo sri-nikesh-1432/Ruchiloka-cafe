@@ -15,6 +15,7 @@ import {
 } from '@ruchiloka/shared';
 
 export const PRODUCT_INCLUDE = {
+  branch: { select: { id: true, slug: true, name: true } },
   category: true,
   subcategoryRef: true,
   unit: true,
@@ -53,6 +54,8 @@ export function mapInventoryProductDto(
 
   return {
     id: row.id,
+    branchId: (row as { branchId?: string | null }).branchId ?? null,
+    branchName: (row as { branch?: { name: string } | null }).branch?.name ?? null,
     productNumber: (row as { productNumber?: number }).productNumber ?? 0,
     name: row.name,
     sku: row.sku,
@@ -109,6 +112,8 @@ export function mapInventoryProductDto(
 export function mapStockMovementDto(
   row: {
     id: string;
+    branchId?: string | null;
+    branch?: { name: string } | null;
     productId: string;
     movementType: StockMovementDto['movementType'];
     previousQuantity: unknown;
@@ -141,6 +146,8 @@ export function mapStockMovementDto(
 ): StockMovementDto {
   return {
     id: row.id,
+    branchId: row.branchId ?? null,
+    branchName: row.branch?.name ?? null,
     productId: row.productId,
     productNumber: row.productNumberSnapshot ?? row.product.productNumber ?? 0,
     productName: row.productNameSnapshot ?? row.product.name,
@@ -177,6 +184,7 @@ export async function syncAlertsForProduct(
   tx: Prisma.TransactionClient,
   product: {
     id: string;
+    branchId?: string | null;
     name: string;
     isActive: boolean;
     currentQuantity: unknown;
@@ -274,6 +282,7 @@ export async function syncAlertsForProduct(
     } else {
       await tx.inventoryAlert.create({
         data: {
+          ...(product.branchId ? { branchId: product.branchId } : {}),
           productId: product.id,
           alertType: desiredStockType,
           thresholdValue: thresholdVal,
@@ -338,6 +347,7 @@ export async function syncAlertsForProduct(
       } else {
         await tx.inventoryAlert.create({
           data: {
+            ...(product.branchId ? { branchId: product.branchId } : {}),
             productId: product.id,
             alertType: desiredExpiryType,
             currentQuantity: curQty,

@@ -54,6 +54,15 @@ const EnvSchema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_BUCKET: z.string().optional(),
+  R2_PUBLIC_URL: z.string().optional(),
+  GOOGLE_FORMS_WEBHOOK_SECRET: z.string().optional(),
+  WHATSAPP_CLOUD_API_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_PASS_TEMPLATE_NAME: z.string().optional(),
 });
 
 function isLocalhost(urlStr: string): boolean {
@@ -111,6 +120,21 @@ export interface AppConfig {
     apiKey?: string;
     apiSecret?: string;
   };
+  r2: {
+    enabled: boolean;
+    accountId?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    bucket?: string;
+    publicUrl?: string;
+  };
+  googleFormsWebhookSecret?: string;
+  whatsapp: {
+    enabled: boolean;
+    token?: string;
+    phoneNumberId?: string;
+    passTemplateName: string;
+  };
 }
 
 let cachedConfig: AppConfig | null = null;
@@ -128,6 +152,15 @@ export function getConfig(): AppConfig {
     'ADMIN_NOTIFICATION_EMAIL',
     'POSTMARK_SERVER_TOKEN',
     'POSTMARK_FROM_EMAIL',
+    'R2_ACCOUNT_ID',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+    'R2_BUCKET',
+    'R2_PUBLIC_URL',
+    'GOOGLE_FORMS_WEBHOOK_SECRET',
+    'WHATSAPP_CLOUD_API_TOKEN',
+    'WHATSAPP_PHONE_NUMBER_ID',
+    'WHATSAPP_PASS_TEMPLATE_NAME',
   ]) {
     resolveNetlifyRuntimeEnvVar(k);
   }
@@ -255,6 +288,28 @@ export function getConfig(): AppConfig {
       cloudName: raw.CLOUDINARY_CLOUD_NAME,
       apiKey: raw.CLOUDINARY_API_KEY,
       apiSecret: raw.CLOUDINARY_API_SECRET,
+    },
+    r2: {
+      enabled: Boolean(
+        raw.R2_ACCOUNT_ID?.trim() &&
+          raw.R2_ACCESS_KEY_ID?.trim() &&
+          raw.R2_SECRET_ACCESS_KEY?.trim() &&
+          raw.R2_BUCKET?.trim()
+      ),
+      accountId: raw.R2_ACCOUNT_ID?.trim() || undefined,
+      accessKeyId: raw.R2_ACCESS_KEY_ID?.trim() || undefined,
+      secretAccessKey: raw.R2_SECRET_ACCESS_KEY?.trim() || undefined,
+      bucket: raw.R2_BUCKET?.trim() || undefined,
+      publicUrl: raw.R2_PUBLIC_URL?.trim() || undefined,
+    },
+    googleFormsWebhookSecret: raw.GOOGLE_FORMS_WEBHOOK_SECRET?.trim() || undefined,
+    whatsapp: {
+      enabled: Boolean(
+        raw.WHATSAPP_CLOUD_API_TOKEN?.trim() && raw.WHATSAPP_PHONE_NUMBER_ID?.trim()
+      ),
+      token: raw.WHATSAPP_CLOUD_API_TOKEN?.trim() || undefined,
+      phoneNumberId: raw.WHATSAPP_PHONE_NUMBER_ID?.trim() || undefined,
+      passTemplateName: raw.WHATSAPP_PASS_TEMPLATE_NAME?.trim() || 'workshop_pass_approved',
     },
   };
 

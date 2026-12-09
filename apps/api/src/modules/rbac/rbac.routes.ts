@@ -238,7 +238,8 @@ rbacRouter.get(
   '/staff',
   requirePermission('staff.view'),
   asyncHandler(async (req, res) => {
-    const data = await listStaffAndInvitations(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const data = await listStaffAndInvitations(req.currentUser!, branchId);
     res.json({ success: true, data });
   })
 );

@@ -25,6 +25,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 
 interface PermissionItemMeta {
   id: string;
@@ -35,7 +36,8 @@ interface PermissionItemMeta {
 }
 
 export default function StaffManagementPage() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, branches, effectiveBranchId, activeBranchScope } = useApp();
+  const isSuperAdmin = Boolean(user?.staff?.isSuperAdmin);
   const canInvite = canUser(user, 'staff.invite');
   const canManage = canUser(user, 'staff.edit');
   const canRevoke = canUser(user, 'staff.suspend');
@@ -57,6 +59,7 @@ export default function StaffManagementPage() {
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRoleId, setInviteRoleId] = useState('');
+  const [inviteBranchId, setInviteBranchId] = useState('');
   const [invitePhone, setInvitePhone] = useState('');
   const [inviteDept, setInviteDept] = useState('');
   const [inviteNotes, setInviteNotes] = useState('');
@@ -67,6 +70,7 @@ export default function StaffManagementPage() {
   // Override editor drawer for existing staff member
   const [editingMember, setEditingMember] = useState<StaffMemberDto | null>(null);
   const [memberRoleId, setMemberRoleId] = useState('');
+  const [memberBranchId, setMemberBranchId] = useState('');
   const [memberDept, setMemberDept] = useState('');
   const [memberPhone, setMemberPhone] = useState('');
   const [memberOverrides, setMemberOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
@@ -76,7 +80,7 @@ export default function StaffManagementPage() {
     setLoading(true);
     try {
       const [staffRes, rolesRes, permsRes] = await Promise.all([
-        api.staff.list(),
+        api.staff.list(effectiveBranchId),
         api.staff.listRoles(),
         api.staff.listPermissions(),
       ]);
@@ -96,12 +100,21 @@ export default function StaffManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [inviteRoleId, pushToast]);
+  }, [inviteRoleId, effectiveBranchId, pushToast]);
 
   useEffect(() => {
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [effectiveBranchId]);
+
+  useEffect(() => {
+    if (!inviteBranchId) {
+      setInviteBranchId(
+        effectiveBranchId ??
+          (isSuperAdmin && activeBranchScope === 'ALL' ? branches[0]?.id ?? '' : user?.staff?.branchId ?? '')
+      );
+    }
+  }, [inviteBranchId, effectiveBranchId, isSuperAdmin, activeBranchScope, branches, user?.staff?.branchId]);
 
   const permissionsByModule = permissionsCatalog.reduce<Record<string, PermissionItemMeta[]>>(
     (acc, perm) => {
@@ -132,10 +145,15 @@ export default function StaffManagementPage() {
         })
       );
 
+      const resolvedInviteBranchId = isSuperAdmin
+        ? inviteBranchId || effectiveBranchId || branches[0]?.id || null
+        : undefined;
+
       const res = await api.staff.invite({
         fullName: inviteName.trim(),
         email: inviteEmail.trim(),
         roleId: inviteRoleId,
+        branchId: resolvedInviteBranchId,
         phone: invitePhone.trim() || undefined,
         department: inviteDept.trim() || undefined,
         notes: inviteNotes.trim() || undefined,
@@ -175,6 +193,7 @@ export default function StaffManagementPage() {
   const openEditDrawer = (member: StaffMemberDto) => {
     setEditingMember(member);
     setMemberRoleId(member.roleId);
+    setMemberBranchId(member.branchId || '');
     setMemberDept(member.department || '');
     setMemberPhone(member.phone || '');
     const map: Record<string, 'ALLOW' | 'DENY'> = {};
@@ -198,6 +217,9 @@ export default function StaffManagementPage() {
 
       await api.staff.update(editingMember.id, {
         roleId: editingMember.isSuperAdmin ? undefined : memberRoleId,
+        ...(isSuperAdmin && !editingMember.isSuperAdmin
+          ? { branchId: memberBranchId || null }
+          : {}),
         department: memberDept.trim() || null,
         phone: memberPhone.trim() || null,
         customOverrides: editingMember.isSuperAdmin ? undefined : customOverrides,
@@ -544,7 +566,11 @@ export default function StaffManagementPage() {
 
       {/* Invite Modal */}
       {inviteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/45 p-4 backdrop-blur-[1px]">
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setInviteOpen(false)}
+          ariaLabel="Invite Team Member"
+        >
           <form
             onSubmit={(e) => void handleInviteSubmit(e)}
             className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#DECDB6] bg-[#FEFBF3] p-6 shadow-xl"
@@ -603,13 +629,33 @@ export default function StaffManagementPage() {
                   onChange={(e) => setInviteRoleId(e.target.value)}
                   className="w-full rounded-lg border border-[#DECDB6] bg-[#FBF5E6] px-3 py-2 font-sans text-xs text-[#24160E]"
                 >
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} ({r.permissions.length} permissions)
-                    </option>
-                  ))}
+                  {roles
+                    .filter((r) => isSuperAdmin || !r.isSuperAdmin)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.permissions.length} permissions)
+                      </option>
+                    ))}
                 </select>
               </div>
+              {isSuperAdmin && (
+                <div>
+                  <label className="mb-1 block font-mono text-[10px] uppercase text-[#755746]">
+                    Assigned Branch *
+                  </label>
+                  <select
+                    value={inviteBranchId}
+                    onChange={(e) => setInviteBranchId(e.target.value)}
+                    className="w-full rounded-lg border border-[#DECDB6] bg-[#FBF5E6] px-3 py-2 font-sans text-xs text-[#24160E]"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="mb-1 block font-mono text-[10px] uppercase text-[#755746]">
                   Department / Station
@@ -722,12 +768,16 @@ export default function StaffManagementPage() {
               </button>
             </div>
           </form>
-        </div>
+        </AdminOverlayPortal>
       )}
 
       {/* Edit Role & Overrides Drawer/Modal */}
       {editingMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/45 p-4 backdrop-blur-[1px]">
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setEditingMember(null)}
+          ariaLabel={`Customize Team Access for ${editingMember.fullName}`}
+        >
           <form
             onSubmit={(e) => void handleSaveMember(e)}
             className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#DECDB6] bg-[#FEFBF3] p-6 shadow-xl"
@@ -760,13 +810,33 @@ export default function StaffManagementPage() {
                   onChange={(e) => setMemberRoleId(e.target.value)}
                   className="w-full rounded-lg border border-[#DECDB6] bg-[#FBF5E6] px-3 py-2 font-sans text-xs text-[#24160E]"
                 >
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
+                  {roles
+                    .filter((r) => isSuperAdmin || !r.isSuperAdmin)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
                 </select>
               </div>
+              {isSuperAdmin && !editingMember.isSuperAdmin && (
+                <div>
+                  <label className="mb-1 block font-mono text-[10px] uppercase text-[#755746]">
+                    Branch
+                  </label>
+                  <select
+                    value={memberBranchId}
+                    onChange={(e) => setMemberBranchId(e.target.value)}
+                    className="w-full rounded-lg border border-[#DECDB6] bg-[#FBF5E6] px-3 py-2 font-sans text-xs text-[#24160E]"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="mb-1 block font-mono text-[10px] uppercase text-[#755746]">
                   Department
@@ -858,7 +928,7 @@ export default function StaffManagementPage() {
               </button>
             </div>
           </form>
-        </div>
+        </AdminOverlayPortal>
       )}
     </AdminShell>
   );

@@ -176,7 +176,7 @@ export function Footer() {
               </Link>
             </div>
             <ul className="space-y-4 text-sm">
-              {publicSettings.operatingHours.map((slot) => (
+              {(publicSettings.operatingHours ?? []).map((slot) => (
                 <li
                   key={slot.key}
                   className="border-b border-white/10 pb-3 last:border-none last:pb-0"

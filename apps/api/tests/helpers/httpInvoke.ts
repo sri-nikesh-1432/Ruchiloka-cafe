@@ -14,6 +14,7 @@ export interface InvokeResponse {
   status: number;
   headers: Record<string, string | string[] | undefined>;
   text: string;
+  rawBody: Buffer;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any;
 }
@@ -68,7 +69,8 @@ export function invokeApp(app: Express, opts: InvokeRequestOptions): Promise<Inv
       if (settled) return;
       settled = true;
 
-      const text = Buffer.concat(chunks).toString('utf8');
+      const rawBody = Buffer.concat(chunks);
+      const text = rawBody.toString('utf8');
       const rawHeaders = res.getHeaders();
       const headers: Record<string, string | string[] | undefined> = {};
       for (const [key, val] of Object.entries(rawHeaders)) {
@@ -96,6 +98,7 @@ export function invokeApp(app: Express, opts: InvokeRequestOptions): Promise<Inv
         status: res.statusCode,
         headers,
         text,
+        rawBody,
         body: parsedBody,
       });
     };

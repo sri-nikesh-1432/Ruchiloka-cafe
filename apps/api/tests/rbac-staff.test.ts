@@ -262,6 +262,12 @@ describe('RBAC, Owner Onboarding, Staff Invitations & Security Invariants', () =
         return {
           id: '11111111-1111-4111-8111-111111111111',
           userId: 'mgr-user-1',
+          branchId: '00000000-0000-4000-8000-000000000101',
+          branch: {
+            id: '00000000-0000-4000-8000-000000000101',
+            slug: 'kukatpally',
+            name: 'Ruchiloka Café — Kukatpally',
+          },
           roleId: '22222222-2222-4222-8222-222222222222',
           fullName: 'Manager',
           email: 'manager@example.com',
@@ -326,6 +332,10 @@ describe('RBAC, Owner Onboarding, Staff Invitations & Security Invariants', () =
       slug: 'waiter',
       name: 'Waiter',
       isSuperAdmin: false,
+    });
+    prismaMock.client.branch.findUnique.mockResolvedValueOnce({
+      id: '00000000-0000-4000-8000-000000000101',
+      name: 'Ruchiloka Café — Kukatpally',
     });
     prismaMock.client.staffMember.findUnique.mockResolvedValueOnce(null);
     prismaMock.client.inventorySetting.findUnique.mockResolvedValueOnce({ invitationExpiryHours: 48 });

@@ -1,6 +1,8 @@
 export type PermissionModule =
   | 'Inventory'
   | 'Staff & Roles'
+  | 'Branches'
+  | 'Workshops'
   | 'Café Operations'
   | 'System & Security';
 
@@ -142,6 +144,50 @@ export const PERMISSION_DEFINITIONS = [
     sensitive: true,
   },
 
+  // Branches Module (Super Admin / Global)
+  {
+    key: 'branches.view',
+    module: 'Branches',
+    label: 'View Branch Directory',
+    description: 'View café branches, addresses, and operational status.',
+  },
+  {
+    key: 'branches.manage',
+    module: 'Branches',
+    label: 'Create & Manage Branches',
+    description: 'Create new café branches, update details, and toggle branch availability.',
+    sensitive: true,
+  },
+
+  // Workshops Module
+  {
+    key: 'workshops.view',
+    module: 'Workshops',
+    label: 'View Workshops & Schedules',
+    description: 'View café workshop listings, capacities, and public status.',
+  },
+  {
+    key: 'workshops.manage',
+    module: 'Workshops',
+    label: 'Create, Edit & Cancel Workshops',
+    description: 'Publish new workshops, edit schedules/Google Forms, or cancel events.',
+    sensitive: true,
+  },
+  {
+    key: 'workshops.registrations.review',
+    module: 'Workshops',
+    label: 'Review Workshop Registrations & Proofs',
+    description: 'Inspect participant registrations, Google Forms imports, and uploaded payment proofs.',
+    sensitive: true,
+  },
+  {
+    key: 'workshops.passes.issue',
+    module: 'Workshops',
+    label: 'Approve, Issue & Revoke Workshop Passes',
+    description: 'Approve paid registrations, reject invalid proofs, issue PDF/QR passes, and revoke passes.',
+    sensitive: true,
+  },
+
   // Café Operations Module
   {
     key: 'cafe.menu.manage',
@@ -216,9 +262,9 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
   },
   {
     slug: 'admin',
-    name: 'Admin',
+    name: 'Branch Admin',
     description:
-      'Broad operational & category control across products, stockroom, purchases, uploads, history, reports, and configurable staff permissions.',
+      'Complete operational & team control for the assigned branch across products, purchases, uploads, reports, workshops, and branch staff.',
     isSystem: true,
     isSuperAdmin: false,
     permissions: [
@@ -237,9 +283,13 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
       'inventory.purchases.manage',
       'inventory.reports.view',
       'staff.view',
+      'staff.invite',
       'roles.view',
+      'workshops.view',
+      'workshops.manage',
+      'workshops.registrations.review',
+      'workshops.passes.issue',
       'cafe.menu.manage',
-      'cafe.reservations.manage',
       'cafe.reviews.moderate',
       'cafe.gallery.manage',
       'settings.view',
@@ -249,7 +299,7 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
     slug: 'manager',
     name: 'Manager',
     description:
-      'Full operational control across products, stock adjustments, bulk uploads, suppliers, purchases, reports, and café operations.',
+      'Assigned-branch operational control across products, stock adjustments, bulk uploads, suppliers, purchases, alerts, reports, and workshops.',
     isSystem: true,
     isSuperAdmin: false,
     permissions: [
@@ -267,8 +317,9 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
       'inventory.suppliers.manage',
       'inventory.purchases.manage',
       'inventory.reports.view',
+      'workshops.view',
+      'workshops.registrations.review',
       'cafe.menu.manage',
-      'cafe.reservations.manage',
       'cafe.reviews.moderate',
       'cafe.gallery.manage',
       'settings.view',
@@ -278,7 +329,7 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
     slug: 'inventory_staff',
     name: 'Inventory Staff',
     description:
-      'Day-to-day stockroom access to search products, perform manual + / - stock adjustments, upload authorized sheets, and inspect alerts.',
+      'Day-to-day stockroom access within assigned branch to search products, perform manual + / - stock adjustments, upload authorized sheets, and inspect alerts.',
     isSystem: true,
     isSuperAdmin: false,
     permissions: [
@@ -294,10 +345,10 @@ export const DEFAULT_ROLES_SEED: RoleSeedDefinition[] = [
     slug: 'waiter',
     name: 'Waiter / Service Staff',
     description:
-      'Floor staff read-only visibility into product availability and table reservations without purchase costs or stock mutation privileges.',
+      'Assigned-branch floor staff read-only visibility into product availability without Super Admin functions, cross-branch access, or cost/stock mutations.',
     isSystem: true,
     isSuperAdmin: false,
-    permissions: ['inventory.view', 'cafe.reservations.manage'],
+    permissions: ['inventory.view'],
   },
 ];
 

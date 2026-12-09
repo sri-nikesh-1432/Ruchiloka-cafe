@@ -7,19 +7,24 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   Bell,
   Boxes,
+  Building2,
+  Calendar,
   ChevronRight,
   Coffee,
   FileSpreadsheet,
   History,
+  Images,
   LayoutDashboard,
   Loader2,
   LogOut,
+  MapPin,
   Menu,
   Package,
   Settings,
   Shield,
   ShoppingCart,
   Sliders,
+  TicketCheck,
   Truck,
   Users,
   X,
@@ -57,6 +62,7 @@ interface SidebarItem {
   icon: React.ComponentType<{ className?: string }>;
   permission?: PermissionKey;
   anyPermissions?: PermissionKey[];
+  superAdminOnly?: boolean;
   badge?: number;
 }
 
@@ -77,7 +83,17 @@ export function AdminShell({
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { user, authLoading, logout, pushToast } = useApp();
+  const {
+    user,
+    authLoading,
+    logout,
+    pushToast,
+    branches,
+    activeBranchScope,
+    setActiveBranchScope,
+    effectiveBranchId,
+    activeBranchLabel,
+  } = useApp();
   const router = useRouter();
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -107,7 +123,7 @@ export function AdminShell({
     if (!authLoading && staffActive && canUser(user, 'inventory.view') && !isWaiterExperience) {
       const fetchAlerts = () => {
         api.inventory
-          .listAlerts({ status: 'ACTIVE' })
+          .listAlerts({ status: 'ACTIVE', branchId: effectiveBranchId })
           .then(setActiveAlerts)
           .catch(() => {});
       };
@@ -115,7 +131,7 @@ export function AdminShell({
       return subscribeInventoryChanges(fetchAlerts);
     }
     return undefined;
-  }, [authLoading, staffActive, user, isWaiterExperience]);
+  }, [authLoading, staffActive, user, isWaiterExperience, effectiveBranchId]);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -210,6 +226,24 @@ export function AdminShell({
           permission: 'inventory.reports.view',
         },
         {
+          label: 'Workshops',
+          href: '/admin/workshops',
+          icon: Calendar,
+          permission: 'workshops.view',
+        },
+        {
+          label: 'Registrations',
+          href: '/admin/workshops/registrations',
+          icon: TicketCheck,
+          permission: 'workshops.registrations.review',
+        },
+        {
+          label: 'Gallery Manager',
+          href: '/admin/gallery',
+          icon: Images,
+          permission: 'cafe.gallery.manage',
+        },
+        {
           label: 'Café & Reservations',
           href: '/admin',
           icon: Coffee,
@@ -224,6 +258,13 @@ export function AdminShell({
       ];
 
   const teamItems: SidebarItem[] = [
+    {
+      label: 'Branches',
+      href: '/admin/branches',
+      icon: Building2,
+      superAdminOnly: true,
+      anyPermissions: ['branches.view', 'branches.manage'],
+    },
     {
       label: 'Employees',
       href: '/admin/employees',
@@ -246,6 +287,7 @@ export function AdminShell({
   ];
 
   const canSeeItem = (item: SidebarItem) => {
+    if (item.superAdminOnly && !user?.staff?.isSuperAdmin) return false;
     if (item.permission && !canUser(user, item.permission)) return false;
     if (item.anyPermissions && !canUserAny(user, item.anyPermissions)) return false;
     return true;
@@ -398,6 +440,34 @@ export function AdminShell({
             </div>
 
             <div className="flex items-center gap-2.5">
+              {/* Branch Switcher (Super Admin ONLY) or Locked Branch Indicator */}
+              {user?.staff?.isSuperAdmin ? (
+                <div className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DECDB6] bg-white/85 px-2.5 py-1.5 shadow-xs">
+                  <MapPin className="h-3.5 w-3.5 text-cognac shrink-0" />
+                  <select
+                    aria-label="Active Branch Scope"
+                    value={activeBranchScope}
+                    onChange={(e) => setActiveBranchScope(e.target.value)}
+                    className="bg-transparent font-sans text-xs font-semibold text-dark-brown focus:outline-none cursor-pointer pr-1"
+                  >
+                    <option value="ALL">All Branches</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.shortName || b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div
+                  title={`Locked to branch: ${activeBranchLabel}`}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DECDB6]/90 bg-[#FBF5E6] px-3 py-1.5 text-xs font-semibold text-dark-brown"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-cognac shrink-0" />
+                  <span className="truncate max-w-[140px]">{activeBranchLabel}</span>
+                </div>
+              )}
+
               {!isWaiterExperience && canUser(user, 'inventory.view') && (
                 <div className="relative">
                   <button
@@ -522,7 +592,7 @@ export function AdminShell({
           <main className="relative flex-1 min-w-0 overflow-x-hidden">
             <LotusMandalaWatermark className="pointer-events-none absolute right-6 top-6 h-56 w-56 text-coffee/[0.04]" />
 
-            <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
+            <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
               <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between border-b border-[#DECDB6]/80 pb-5">
                 <div className="min-w-0 flex-1">
                   <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-dark-brown">

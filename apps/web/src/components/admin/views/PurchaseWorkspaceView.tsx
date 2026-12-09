@@ -31,6 +31,7 @@ import { api } from '@/lib/api/endpoints';
 import { canUser } from '@/lib/auth/permissions';
 import { emitInventoryChanged } from '@/lib/inventorySync';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminOverlayPortal } from '@/components/admin/AdminOverlayPortal';
 import { StockHealthBadge } from '@/components/admin/StockHealthBadge';
 
 const PURCHASE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
@@ -53,7 +54,7 @@ interface ReceiveItemDraft {
 }
 
 export function PurchaseWorkspaceView() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId, branches, activeBranchScope } = useApp();
   const canSeeCosts = canUser(user, 'inventory.cost.view');
 
   const [tab, setTab] = useState<'list' | 'orders'>('list');
@@ -102,13 +103,19 @@ export function PurchaseWorkspaceView() {
     setLoading(true);
     try {
       const [sugList, purList, supList, prodList] = await Promise.all([
-        api.inventory.getPurchaseSuggestions(),
-        api.inventory.listPurchases(),
+        api.inventory.getPurchaseSuggestions(effectiveBranchId),
+        api.inventory.listPurchases(effectiveBranchId),
         canUser(user, 'inventory.suppliers.view')
-          ? api.inventory.listSuppliers().catch(() => [])
+          ? api.inventory.listSuppliers(effectiveBranchId).catch(() => [])
           : Promise.resolve([]),
         api.inventory
-          .listProducts({ page: 1, pageSize: 100, active: 'active', sort: 'number' })
+          .listProducts({
+            page: 1,
+            pageSize: 100,
+            branchId: effectiveBranchId,
+            active: 'active',
+            sort: 'number',
+          })
           .then((r) => r.items),
       ]);
 
@@ -192,7 +199,7 @@ export function PurchaseWorkspaceView() {
     );
     return [
       { title: 'Food & Beverages', kind: 'FOOD_BEVERAGES', items: food },
-      { title: 'Non-Food & Kitchen Supplies', kind: 'NON_FOOD', items: nonFood },
+      { title: 'Cleaning & Housekeeping', kind: 'NON_FOOD', items: nonFood },
       { title: 'Other Categories', kind: 'CUSTOM', items: custom },
     ].filter((g) => g.items.length > 0);
   }, [combinedList]);
@@ -322,7 +329,11 @@ export function PurchaseWorkspaceView() {
     setSubmittingOrder(true);
     try {
       const today = new Date().toISOString().slice(0, 10);
+      const targetBranchId =
+        effectiveBranchId ??
+        (user?.staff?.isSuperAdmin && activeBranchScope === 'ALL' ? branches[0]?.id : undefined);
       const created = await api.inventory.createPurchase({
+        branchId: targetBranchId,
         supplierId: supplierId || undefined,
         purchaseTitle: purchaseTitle.trim() || `Restock List (${today})`,
         purchaseDate: today,
@@ -585,7 +596,7 @@ export function PurchaseWorkspaceView() {
           <button
             type="button"
             onClick={() => {
-              window.location.href = api.inventory.getPurchaseListExportUrl('xlsx');
+              window.location.href = api.inventory.getPurchaseListExportUrl('xlsx', effectiveBranchId);
             }}
             className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
           >
@@ -595,7 +606,7 @@ export function PurchaseWorkspaceView() {
           <button
             type="button"
             onClick={() => {
-              window.location.href = api.inventory.getPurchaseListExportUrl('csv');
+              window.location.href = api.inventory.getPurchaseListExportUrl('csv', effectiveBranchId);
             }}
             className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
           >
@@ -1100,7 +1111,11 @@ export function PurchaseWorkspaceView() {
 
       {/* Delivery Tray & Smart Split Modal */}
       {receivingPurchase && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-dark-brown/40 backdrop-blur-xs p-4">
+        <AdminOverlayPortal
+          variant="modal"
+          onClose={() => setReceivingPurchase(null)}
+          ariaLabel={`Delivery check-in for ${receivingPurchase.purchaseNumber}`}
+        >
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -1463,18 +1478,18 @@ export function PurchaseWorkspaceView() {
                   className="inline-flex items-center gap-2 rounded-full bg-dark-brown px-6 py-2.5 text-xs font-semibold text-cream hover:bg-coffee disabled:opacity-50"
                 >
                   {savingReceipt && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>
-                    {traySummary.missingItemsCount > 0 && unreceivedAction === 'SPLIT_TO_NEW_ORDER'
-                      ? 'Save delivery & split missing'
-                      : traySummary.missingItemsCount > 0 && unreceivedAction === 'CLOSE_SHORT'
-                        ? 'Save delivery & close order'
-                        : 'Save arrived stock'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          </motion.div>
-        </div>
+                    <span>
+                      {traySummary.missingItemsCount > 0 && unreceivedAction === 'SPLIT_TO_NEW_ORDER'
+                        ? 'Save delivery & split missing'
+                        : traySummary.missingItemsCount > 0 && unreceivedAction === 'CLOSE_SHORT'
+                          ? 'Save delivery & close order'
+                          : 'Save arrived stock'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+        </AdminOverlayPortal>
       )}
     </AdminShell>
   );

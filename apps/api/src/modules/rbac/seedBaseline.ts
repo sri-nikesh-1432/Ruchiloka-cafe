@@ -2,9 +2,12 @@ import { StockMovementType, type Prisma, type PrismaClient } from '@prisma/clien
 import {
   AUTHENTIC_GALLERY_ITEMS,
   BUSINESS_INFO,
+  CANONICAL_BRANCHES,
   DEFAULT_OPERATING_WINDOWS,
+  KUKATPALLY_BRANCH_ID,
   VERIFIED_LINKS,
 } from '@ruchiloka/shared';
+import { ensureCanonicalBranchesSeeded } from '../branches/branches.service';
 
 type DbLike = PrismaClient | Prisma.TransactionClient;
 
@@ -26,6 +29,9 @@ export async function seedBaselineDatabase(
     seedRbacCatalog?: (db: DbLike) => Promise<void>;
   }
 ): Promise<void> {
+  // 0. Ensure canonical multi-branch records (Kukatpally & Miyapur)
+  await ensureCanonicalBranchesSeeded(db);
+
   // 1. Seed 4 authoritative Menu Categories
   if (hasModel(db, 'menuCategory')) {
     const categories = [
@@ -211,6 +217,7 @@ export async function seedBaselineDatabase(
       ) {
         const supplier = await db.inventorySupplier.create({
           data: {
+            branchId: KUKATPALLY_BRANCH_ID,
             name: 'Deccan Fine Kitchen Supplies',
             company: 'Deccan Hospitality Distributors Pvt Ltd',
             contactPerson: 'Suresh Reddy',
@@ -355,6 +362,7 @@ export async function seedBaselineDatabase(
           const product = await db.inventoryProduct.create({
             data: {
               ...item,
+              branchId: KUKATPALLY_BRANCH_ID,
               lastPurchasePrice: item.purchaseCost,
               averagePurchaseCost: item.purchaseCost,
               primarySupplierId: supplier.id,
@@ -367,6 +375,7 @@ export async function seedBaselineDatabase(
           if (anyActor && hasModel(db, 'inventoryStockMovement', 'create')) {
             await db.inventoryStockMovement.create({
               data: {
+                branchId: KUKATPALLY_BRANCH_ID,
                 productId: product.id,
                 productNameSnapshot: product.name,
                 companyNameSnapshot: product.companyName,
@@ -387,6 +396,7 @@ export async function seedBaselineDatabase(
             if (item.currentQuantity === 0) {
               await db.inventoryAlert.create({
                 data: {
+                  branchId: KUKATPALLY_BRANCH_ID,
                   productId: product.id,
                   alertType: 'OUT_OF_STOCK',
                   thresholdValue: item.minimumStock,
@@ -398,6 +408,7 @@ export async function seedBaselineDatabase(
             } else if (item.currentQuantity <= item.minimumStock) {
               await db.inventoryAlert.create({
                 data: {
+                  branchId: KUKATPALLY_BRANCH_ID,
                   productId: product.id,
                   alertType:
                     item.currentQuantity <= item.criticalStock ? 'CRITICAL_STOCK' : 'LOW_STOCK',

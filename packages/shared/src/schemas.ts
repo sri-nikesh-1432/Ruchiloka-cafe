@@ -226,17 +226,42 @@ export const AdminModerateReviewSchema = z.object({
   adminNote: z.string().trim().max(400).optional().or(z.literal('')),
 });
 
+export const AdminGalleryCategoryCreateSchema = z.object({
+  name: z.string().trim().min(2, 'Category name is required').max(80),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'Slug must use lowercase letters, numbers, and hyphens')
+    .min(2)
+    .max(80)
+    .optional(),
+  description: z.string().trim().max(300).optional().nullable().or(z.literal('')),
+  displayOrder: z.coerce.number().int().min(0).max(9999).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const AdminGalleryCategoryUpdateSchema = AdminGalleryCategoryCreateSchema.partial().refine(
+  (obj) => Object.keys(obj).length > 0,
+  'At least one gallery category field must be provided'
+);
+
+export const ReorderGalleryPhotosSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(500),
+});
+
 export const AdminGalleryPhotoSchema = z.object({
   title: z.string().trim().min(2, 'Title is required').max(120),
-  categorySlug: GalleryCategorySlugSchema,
-  imageUrl: z.string().trim().min(1, 'Image URL is required').max(1500),
+  categorySlug: z.string().trim().min(1, 'Category is required').max(80),
+  categoryIds: z.array(z.string().uuid()).max(20).optional(),
+  imageUrl: z.string().trim().min(1, 'Image URL is required').max(2000),
   width: z.coerce.number().int().min(100).max(6000).default(1200),
   height: z.coerce.number().int().min(100).max(6000).default(900),
-  caption: z.string().trim().min(4, 'Caption is required').max(400),
-  altText: z.string().trim().min(4, 'Alt text is required').max(300),
+  caption: z.string().trim().max(400).default(''),
+  altText: z.string().trim().min(2, 'Alt text is required').max(300),
   sourcePlatform: GallerySourcePlatformSchema.default('OWNER_UPLOAD'),
-  sourceUrl: z.string().trim().min(1).max(1000),
-  attribution: z.string().trim().min(2).max(160),
+  sourceUrl: z.string().trim().min(1).max(1000).default('/gallery'),
+  attribution: z.string().trim().min(2).max(160).default('Ruchiloka Café'),
   isCustomerOrCreator: z.boolean().default(false),
   permissionNote: z.string().trim().max(400).optional().nullable(),
   isFeaturedOnHome: z.boolean().default(false),

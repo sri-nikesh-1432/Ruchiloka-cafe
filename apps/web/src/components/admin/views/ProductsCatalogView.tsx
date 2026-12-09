@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Archive,
   ClipboardCheck,
+  Download,
   Edit3,
   FolderKanban,
   History,
@@ -37,8 +38,10 @@ import {
   StockAdjustModal,
 } from './ProductModals';
 
+const ALPHABET_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
 export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDefault?: boolean }) {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId, activeBranchScope } = useApp();
 
   const canCreate = canUser(user, 'inventory.create');
   const canEdit = canUser(user, 'inventory.edit');
@@ -66,6 +69,9 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
   const [reasons, setReasons] = useState<AdjustmentReasonDto[]>([]);
 
   const [search, setSearch] = useState('');
+  const [searchMode, setSearchMode] = useState<'exact' | 'starts_with'>('exact');
+  const [startsWithLetter, setStartsWithLetter] = useState('');
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [selectedPrimaryCatId, setSelectedPrimaryCatId] = useState('');
   const [selectedSubCatId, setSelectedSubCatId] = useState('');
   const [healthFilter, setHealthFilter] = useState('');
@@ -127,19 +133,19 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
       setReasons(reasonsRes);
 
       if (canUser(user, 'inventory.suppliers.view')) {
-        const supList = await api.inventory.listSuppliers().catch(() => []);
+        const supList = await api.inventory.listSuppliers(effectiveBranchId).catch(() => []);
         setSuppliers(supList);
       }
       if (!isWaiterView && canUser(user, 'inventory.view')) {
         api.inventory
-          .overview()
+          .overview(effectiveBranchId)
           .then((ov) => setRunwayDays(ov.productRunwayDays ?? {}))
           .catch(() => {});
       }
     } catch {
       // ignore optional load errors
     }
-  }, [user, isWaiterView]);
+  }, [user, isWaiterView, effectiveBranchId]);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -147,7 +153,10 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
       const res = await api.inventory.listProducts({
         page,
         pageSize: 30,
+        branchId: effectiveBranchId,
         search: search.trim() || undefined,
+        searchMode,
+        startsWithLetter: startsWithLetter || undefined,
         categoryId: selectedPrimaryCatId || undefined,
         subcategoryId: selectedSubCatId || undefined,
         health: healthFilter || undefined,
@@ -165,7 +174,19 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
     } finally {
       setLoading(false);
     }
-  }, [page, search, selectedPrimaryCatId, selectedSubCatId, healthFilter, activeFilter, isWaiterView, pushToast]);
+  }, [
+    page,
+    effectiveBranchId,
+    search,
+    searchMode,
+    startsWithLetter,
+    selectedPrimaryCatId,
+    selectedSubCatId,
+    healthFilter,
+    activeFilter,
+    isWaiterView,
+    pushToast,
+  ]);
 
   useEffect(() => {
     void loadMetaAndSupport();
@@ -206,6 +227,46 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
     await Promise.all([loadMetaAndSupport(), loadProducts()]);
   };
 
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      const pdfUrl = api.inventory.getProductsPdfUrl({
+        branchId: effectiveBranchId,
+        search: search.trim() || undefined,
+        searchMode,
+        startsWithLetter: startsWithLetter || undefined,
+        categoryId: selectedSubCatId || selectedPrimaryCatId || undefined,
+        health: healthFilter || undefined,
+        active: isWaiterView ? 'active' : activeFilter,
+        sort: 'name',
+      });
+      const res = await fetch(pdfUrl, { credentials: 'include' });
+      if (!res.ok) {
+        throw new Error(`Export failed (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('content-disposition') || '';
+      const fileMatch = /filename="([^"]+)"/i.exec(cd);
+      const filename = fileMatch?.[1] || `ruchiloka-inventory-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      pushToast({ title: 'Inventory PDF downloaded', tone: 'accent' });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Failed to generate inventory PDF',
+        tone: 'error',
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   return (
     <AdminShell
       title={isWaiterView ? 'Menu & Item Availability' : 'All Products'}
@@ -217,49 +278,60 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
       requiredPermission="inventory.view"
       breadcrumbs={[{ label: isWaiterView ? 'Menu Availability' : 'All Products' }]}
       actions={
-        !isWaiterView ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {canAdjust && (
-              <button
-                type="button"
-                onClick={() => setEveningCountOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#B6D0BD] bg-[#F4FAF5] px-4 py-2 text-xs font-semibold text-[#2B5838] hover:border-[#3F6A4A] transition-colors"
-              >
-                <ClipboardCheck className="h-3.5 w-3.5" />
-                <span>60-sec shelf count</span>
-              </button>
-            )}
-            {(canCreate || canEdit) && (
-              <button
-                type="button"
-                onClick={() => setCategoryDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
-              >
-                <FolderKanban className="h-3.5 w-3.5 text-cognac" />
-                <span>Manage categories</span>
-              </button>
-            )}
-            {canPurchase && (
-              <Link
-                href="/admin/purchases"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
-              >
-                <ShoppingCart className="h-3.5 w-3.5 text-cognac" />
-                <span>Purchase List</span>
-              </Link>
-            )}
-            {canCreate && (
-              <button
-                type="button"
-                onClick={() => setFormModal({ open: true, product: null })}
-                className="inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold text-cream hover:bg-coffee shadow-xs transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add Product</span>
-              </button>
-            )}
-          </div>
-        ) : undefined
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={downloadingPdf}
+            onClick={() => void handleDownloadPdf()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/90 px-4 py-2 text-xs font-semibold text-dark-brown hover:border-cognac transition-colors disabled:opacity-60"
+          >
+            <Download className="h-3.5 w-3.5 text-cognac" />
+            <span>{downloadingPdf ? 'Preparing PDF…' : 'Download Inventory PDF'}</span>
+          </button>
+          {!isWaiterView && (
+            <>
+              {canAdjust && (
+                <button
+                  type="button"
+                  onClick={() => setEveningCountOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#B6D0BD] bg-[#F4FAF5] px-4 py-2 text-xs font-semibold text-[#2B5838] hover:border-[#3F6A4A] transition-colors"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5" />
+                  <span>60-sec shelf count</span>
+                </button>
+              )}
+              {(canCreate || canEdit) && (
+                <button
+                  type="button"
+                  onClick={() => setCategoryDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
+                >
+                  <FolderKanban className="h-3.5 w-3.5 text-cognac" />
+                  <span>Manage categories</span>
+                </button>
+              )}
+              {canPurchase && (
+                <Link
+                  href="/admin/purchases"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#DECDB6] bg-white/85 px-4 py-2 text-xs font-semibold text-coffee hover:border-cognac transition-colors"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5 text-cognac" />
+                  <span>Purchase List</span>
+                </Link>
+              )}
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => setFormModal({ open: true, product: null })}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-dark-brown px-4 py-2 text-xs font-semibold text-cream hover:bg-coffee shadow-xs transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Product</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
       }
     >
       {/* Category & Subcategory Strip */}
@@ -337,20 +409,62 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
           </div>
         )}
 
-        {/* Search & Health Filters */}
+        {/* Search, Search Mode & Health Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
-          <div className="sm:col-span-6 relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-coffee-muted" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search product name, company, or #1 ID..."
-              className="w-full rounded-2xl border border-[#DECDB6] bg-white/90 pl-10 pr-4 py-2.5 text-sm text-dark-brown placeholder:text-coffee-soft focus:border-cognac focus:outline-none"
-            />
+          <div className="sm:col-span-6 space-y-1.5">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-coffee-muted" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={
+                    searchMode === 'exact'
+                      ? 'Exact product name (e.g. Milk returns only Milk), SKU, or #1 ID...'
+                      : 'Products starting with prefix (e.g. Mi returns Milk, Milkshake)...'
+                  }
+                  className="w-full rounded-2xl border border-[#DECDB6] bg-white/90 pl-10 pr-4 py-2.5 text-sm text-dark-brown placeholder:text-coffee-soft focus:border-cognac focus:outline-none"
+                />
+              </div>
+              <div
+                role="group"
+                aria-label="Product search matching mode"
+                className="inline-flex shrink-0 items-center rounded-2xl border border-[#DECDB6] bg-white/90 p-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchMode('exact');
+                    setPage(1);
+                  }}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    searchMode === 'exact'
+                      ? 'bg-dark-brown text-cream'
+                      : 'text-coffee hover:bg-beige-soft'
+                  }`}
+                >
+                  Exact Name
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchMode('starts_with');
+                    setPage(1);
+                  }}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    searchMode === 'starts_with'
+                      ? 'bg-dark-brown text-cream'
+                      : 'text-coffee hover:bg-beige-soft'
+                  }`}
+                >
+                  Starts With
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="sm:col-span-3">
@@ -387,6 +501,60 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
                 <option value="all">All (Active + Archived)</option>
               </select>
             </div>
+          )}
+        </div>
+
+        {/* Alphabetical A-Z Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1 pt-1">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-coffee-muted">
+            Starts with:
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setStartsWithLetter('');
+              setPage(1);
+            }}
+            className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+              startsWithLetter === ''
+                ? 'bg-dark-brown text-cream'
+                : 'bg-white/75 border border-[#DECDB6]/70 text-coffee hover:border-cognac'
+            }`}
+          >
+            All
+          </button>
+          {ALPHABET_LETTERS.map((letter) => (
+            <button
+              key={letter}
+              type="button"
+              onClick={() => {
+                setStartsWithLetter(startsWithLetter === letter ? '' : letter);
+                setPage(1);
+              }}
+              className={`min-w-[26px] rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-colors ${
+                startsWithLetter === letter
+                  ? 'bg-cognac text-white'
+                  : 'bg-white/75 border border-[#DECDB6]/70 text-coffee hover:border-cognac'
+              }`}
+            >
+              {letter}
+            </button>
+          ))}
+          {(search || startsWithLetter || selectedPrimaryCatId || selectedSubCatId || healthFilter) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setStartsWithLetter('');
+                setSelectedPrimaryCatId('');
+                setSelectedSubCatId('');
+                setHealthFilter('');
+                setPage(1);
+              }}
+              className="ml-auto rounded-lg border border-[#DECDB6] bg-white px-2.5 py-1 text-[11px] font-semibold text-cognac hover:bg-beige-soft"
+            >
+              Reset Filters
+            </button>
           )}
         </div>
       </div>
@@ -438,6 +606,11 @@ export function ProductsCatalogView({ openNewByDefault = false }: { openNewByDef
                           <div className="text-xs text-coffee-muted">
                             {p.categoryName}
                             {p.subcategory ? ` · ${p.subcategory}` : ''}
+                            {user?.staff?.isSuperAdmin && activeBranchScope === 'ALL' && p.branchName && (
+                              <span className="ml-2 inline-flex rounded-full bg-[#FBF5E6] border border-[#DECDB6] px-2 py-0.5 text-[10px] font-semibold text-cognac">
+                                {p.branchName}
+                              </span>
+                            )}
                             {!isWaiterView &&
                               estDays !== null &&
                               estDays !== undefined &&

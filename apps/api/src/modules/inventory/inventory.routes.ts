@@ -51,6 +51,7 @@ import {
   updateInventoryProductMetadata,
   updateInventorySettingsRecord,
 } from './inventory.service';
+import { generateInventoryCatalogPdf } from './inventory.pdf';
 import {
   confirmPurchaseReceipt,
   createInventoryPurchase,
@@ -83,7 +84,8 @@ inventoryRouter.get(
   '/overview',
   requirePermission('inventory.view'),
   asyncHandler(async (req, res) => {
-    const data = await getInventoryOverview(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const data = await getInventoryOverview(req.currentUser!, branchId);
     res.json({ success: true, data });
   })
 );
@@ -174,7 +176,11 @@ inventoryRouter.get(
     const data = await listInventoryProducts(req.currentUser!, {
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      searchMode: req.query.searchMode === 'starts_with' ? 'starts_with' : 'exact',
+      startsWithLetter:
+        typeof req.query.startsWithLetter === 'string' ? req.query.startsWithLetter : undefined,
       categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined,
       subcategoryId: typeof req.query.subcategoryId === 'string' ? req.query.subcategoryId : undefined,
       groupKind: typeof req.query.groupKind === 'string' ? req.query.groupKind : undefined,
@@ -187,6 +193,31 @@ inventoryRouter.get(
       sort: typeof req.query.sort === 'string' ? req.query.sort : 'number',
     });
     res.json({ success: true, data });
+  })
+);
+
+inventoryRouter.get(
+  '/products/pdf',
+  requirePermission('inventory.view'),
+  asyncHandler(async (req, res) => {
+    const pdf = await generateInventoryCatalogPdf(req.currentUser!, {
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      searchMode: req.query.searchMode === 'starts_with' ? 'starts_with' : 'exact',
+      startsWithLetter:
+        typeof req.query.startsWithLetter === 'string' ? req.query.startsWithLetter : undefined,
+      categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined,
+      groupKind: typeof req.query.groupKind === 'string' ? req.query.groupKind : undefined,
+      health: typeof req.query.health === 'string' ? req.query.health : undefined,
+      active:
+        req.query.active === 'all' || req.query.active === 'archived'
+          ? req.query.active
+          : 'active',
+      sort: typeof req.query.sort === 'string' ? req.query.sort : 'name',
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${pdf.filename}"`);
+    res.send(pdf.buffer);
   })
 );
 
@@ -296,7 +327,8 @@ inventoryRouter.get(
   '/uploads',
   requirePermission('inventory.upload'),
   asyncHandler(async (req, res) => {
-    const list = await listBulkUploadHistory(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const list = await listBulkUploadHistory(req.currentUser!, branchId);
     res.json({ success: true, data: list });
   })
 );
@@ -361,6 +393,7 @@ inventoryRouter.post(
       actor: req.currentUser!,
       file: req.file,
       uploadMode: modeParsed.data,
+      branchId: typeof req.body.branchId === 'string' ? req.body.branchId : undefined,
       columnMapping,
       sheetName,
       headerRowIndex,
@@ -417,6 +450,7 @@ inventoryRouter.get(
   requirePermission('inventory.view'),
   asyncHandler(async (req, res) => {
     const data = await listStockAlerts(req.currentUser!, {
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       status: typeof req.query.status === 'string' ? req.query.status : undefined,
       alertType: typeof req.query.alertType === 'string' ? req.query.alertType : undefined,
     });
@@ -448,6 +482,7 @@ inventoryRouter.get(
   requirePermission('inventory.history.view'),
   asyncHandler(async (req, res) => {
     const data = await listStockMovements(req.currentUser!, {
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 30,
       productId: typeof req.query.productId === 'string' ? req.query.productId : undefined,
@@ -470,7 +505,8 @@ inventoryRouter.get(
   '/purchase-list/suggestions',
   requirePermission('inventory.purchases.manage'),
   asyncHandler(async (req, res) => {
-    const data = await getPurchaseListSuggestions(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const data = await getPurchaseListSuggestions(req.currentUser!, branchId);
     res.json({ success: true, data });
   })
 );
@@ -480,7 +516,8 @@ inventoryRouter.get(
   requirePermission('inventory.purchases.manage'),
   asyncHandler(async (req, res) => {
     const format = req.query.format === 'csv' ? 'csv' : 'xlsx';
-    const file = await exportPurchaseListFile({ actor: req.currentUser!, format });
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const file = await exportPurchaseListFile({ actor: req.currentUser!, format, branchId });
     res.setHeader('Content-Type', file.mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
     res.send(file.buffer);
@@ -491,7 +528,8 @@ inventoryRouter.get(
   '/suppliers',
   requirePermission('inventory.suppliers.view'),
   asyncHandler(async (req, res) => {
-    const data = await listInventorySuppliers(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const data = await listInventorySuppliers(req.currentUser!, branchId);
     res.json({ success: true, data });
   })
 );
@@ -533,7 +571,8 @@ inventoryRouter.get(
   '/purchases',
   requirePermission('inventory.purchases.manage'),
   asyncHandler(async (req, res) => {
-    const data = await listInventoryPurchases(req.currentUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+    const data = await listInventoryPurchases(req.currentUser!, branchId);
     res.json({ success: true, data });
   })
 );
@@ -637,6 +676,7 @@ inventoryRouter.get(
     const data = await generateInventoryReportData({
       actor: req.currentUser!,
       reportType,
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       fromDate: typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined,
       toDate: typeof req.query.toDate === 'string' ? req.query.toDate : undefined,
     });
@@ -659,6 +699,7 @@ inventoryRouter.get(
       actor: req.currentUser!,
       reportType,
       format,
+      branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       fromDate: typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined,
       toDate: typeof req.query.toDate === 'string' ? req.query.toDate : undefined,
     });

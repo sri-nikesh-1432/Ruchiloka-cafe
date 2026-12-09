@@ -22,15 +22,24 @@ import {
   type StaffPermissionOverrideDto,
 } from '@ruchiloka/shared';
 import { getConfig } from '../../config/env';
+import {
+  assertRecordBranchAccess,
+  resolveAuthorizedBranchScope,
+  resolveWriteBranchId,
+} from '../../lib/branchScope';
 import { generateOpaqueToken, sha256Hex } from '../../lib/crypto';
 import { HttpError } from '../../lib/errors';
 import { runWithRbacContext, runWithSystemRls } from '../../lib/rlsContext';
 import type { AuthenticatedRequestUser } from '../../middleware/auth';
 import { recordAuditLog } from '../audit/audit.service';
+import { ensureCanonicalBranchesSeeded } from '../branches/branches.service';
 import { dispatchStaffInvitationEmail } from '../email/email.service';
 import { seedBaselineDatabase } from './seedBaseline';
 
 export async function ensureRbacCatalogSeeded(tx: Prisma.TransactionClient): Promise<void> {
+  // 0. Ensure canonical Ruchiloka branches exist before branch-scoped records
+  await ensureCanonicalBranchesSeeded(tx);
+
   // 1. Seed all canonical permission identifiers
   const permissionIdByKey = new Map<string, string>();
   for (const def of PERMISSION_DEFINITIONS) {
@@ -79,6 +88,22 @@ export async function ensureRbacCatalogSeeded(tx: Prisma.TransactionClient): Pro
       }
     } else if (roleDef.isSuperAdmin || existing.permissions.length === 0) {
       // Owner always receives every permission (including newly introduced keys)
+      const mappings = roleDef.permissions
+        .map((k) => permissionIdByKey.get(k))
+        .filter((pid): pid is string => Boolean(pid))
+        .map((permissionId) => ({ roleId: existing.id, permissionId }));
+
+      if (mappings.length > 0) {
+        await tx.rolePermission.createMany({ data: mappings, skipDuplicates: true });
+      }
+    } else if (roleDef.slug === 'admin') {
+      // Keep Branch Admin name & new non-super-admin permissions aligned safely
+      if (existing.name === 'Admin') {
+        await tx.role.update({
+          where: { id: existing.id },
+          data: { name: roleDef.name, description: roleDef.description },
+        });
+      }
       const mappings = roleDef.permissions
         .map((k) => permissionIdByKey.get(k))
         .filter((pid): pid is string => Boolean(pid))
@@ -594,6 +619,8 @@ function mapStaffMemberDto(row: {
   notes: string | null;
   status: StaffStatus;
   roleId: string;
+  branchId?: string | null;
+  branch?: { id: string; slug: string; name: string } | null;
   lastLoginAt: Date | null;
   createdAt: Date;
   role: {
@@ -628,6 +655,9 @@ function mapStaffMemberDto(row: {
     roleSlug: row.role.slug,
     roleName: row.role.name,
     isSuperAdmin: row.role.isSuperAdmin,
+    branchId: row.branchId ?? null,
+    branchSlug: row.branch?.slug ?? null,
+    branchName: row.branch?.name ?? null,
     overrides,
     effectivePermissions,
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
@@ -635,61 +665,90 @@ function mapStaffMemberDto(row: {
   };
 }
 
-export async function listStaffAndInvitations(actor: AuthenticatedRequestUser): Promise<{
+export async function listStaffAndInvitations(
+  actor: AuthenticatedRequestUser,
+  requestedBranchId?: string
+): Promise<{
   staff: StaffMemberDto[];
   invitations: StaffInvitationDto[];
 }> {
-  return runWithRbacContext(actor, async (tx) => {
-    const now = new Date();
-    // Auto-expire overdue pending invitations
-    await tx.staffInvitation.updateMany({
-      where: { status: InvitationStatus.PENDING, expiresAt: { lt: now } },
-      data: { status: InvitationStatus.EXPIRED },
-    });
+  const branchScope = resolveAuthorizedBranchScope(actor, requestedBranchId);
 
-    const [staffRows, inviteRows] = await Promise.all([
-      tx.staffMember.findMany({
-        include: {
-          role: { include: { permissions: { include: { permission: true } } } },
-          overrides: { include: { permission: true } },
+  return runWithRbacContext(
+    actor,
+    async (tx) => {
+      const now = new Date();
+      // Auto-expire overdue pending invitations
+      await tx.staffInvitation.updateMany({
+        where: {
+          status: InvitationStatus.PENDING,
+          expiresAt: { lt: now },
+          ...(branchScope.branchId ? { branchId: branchScope.branchId } : {}),
         },
-        orderBy: [{ createdAt: 'desc' }],
-      }),
-      tx.staffInvitation.findMany({
-        include: {
-          role: true,
-          invitedBy: { select: { email: true } },
-        },
-        orderBy: [{ createdAt: 'desc' }],
-        take: 100,
-      }),
-    ]);
+        data: { status: InvitationStatus.EXPIRED },
+      });
 
-    const invitations: StaffInvitationDto[] = inviteRows.map((inv) => ({
-      id: inv.id,
-      fullName: inv.fullName,
-      email: inv.email,
-      phone: inv.phone,
-      department: inv.department,
-      notes: inv.notes,
-      roleId: inv.roleId,
-      roleSlug: inv.role.slug,
-      roleName: inv.role.name,
-      customOverrides: Array.isArray(inv.customOverridesJson)
-        ? (inv.customOverridesJson as unknown as StaffPermissionOverrideDto[])
-        : [],
-      status: inv.status,
-      expiresAt: inv.expiresAt.toISOString(),
-      invitedByEmail: inv.invitedBy?.email ?? null,
-      acceptedAt: inv.acceptedAt?.toISOString() ?? null,
-      createdAt: inv.createdAt.toISOString(),
-    }));
+      const staffWhere: Prisma.StaffMemberWhereInput = {
+        ...(branchScope.branchId ? { branchId: branchScope.branchId } : {}),
+        ...(!branchScope.isSuperAdmin ? { role: { isSuperAdmin: false } } : {}),
+      };
+      const inviteWhere: Prisma.StaffInvitationWhereInput = {
+        ...(branchScope.branchId ? { branchId: branchScope.branchId } : {}),
+        ...(!branchScope.isSuperAdmin ? { role: { isSuperAdmin: false } } : {}),
+      };
 
-    return {
-      staff: staffRows.map(mapStaffMemberDto),
-      invitations,
-    };
-  });
+      const [staffRows, inviteRows] = await Promise.all([
+        tx.staffMember.findMany({
+          where: staffWhere,
+          include: {
+            role: { include: { permissions: { include: { permission: true } } } },
+            branch: { select: { id: true, slug: true, name: true } },
+            overrides: { include: { permission: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }],
+        }),
+        tx.staffInvitation.findMany({
+          where: inviteWhere,
+          include: {
+            role: true,
+            branch: { select: { id: true, slug: true, name: true } },
+            invitedBy: { select: { email: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }],
+          take: 100,
+        }),
+      ]);
+
+      const invitations: StaffInvitationDto[] = inviteRows.map((inv) => ({
+        id: inv.id,
+        fullName: inv.fullName,
+        email: inv.email,
+        phone: inv.phone,
+        department: inv.department,
+        notes: inv.notes,
+        roleId: inv.roleId,
+        roleSlug: inv.role.slug,
+        roleName: inv.role.name,
+        branchId: inv.branchId ?? null,
+        branchSlug: inv.branch?.slug ?? null,
+        branchName: inv.branch?.name ?? null,
+        customOverrides: Array.isArray(inv.customOverridesJson)
+          ? (inv.customOverridesJson as unknown as StaffPermissionOverrideDto[])
+          : [],
+        status: inv.status,
+        expiresAt: inv.expiresAt.toISOString(),
+        invitedByEmail: inv.invitedBy?.email ?? null,
+        acceptedAt: inv.acceptedAt?.toISOString() ?? null,
+        createdAt: inv.createdAt.toISOString(),
+      }));
+
+      return {
+        staff: staffRows.map(mapStaffMemberDto),
+        invitations,
+      };
+    },
+    branchScope.branchId
+  );
 }
 
 export async function inviteStaffMember(params: {
@@ -698,6 +757,7 @@ export async function inviteStaffMember(params: {
     fullName: string;
     email: string;
     roleId: string;
+    branchId?: string | null;
     phone?: string;
     department?: string;
     notes?: string;
@@ -729,6 +789,21 @@ export async function inviteStaffMember(params: {
       );
     }
 
+    let resolvedBranchId: string | null = null;
+    if (!targetRole.isSuperAdmin) {
+      resolvedBranchId = resolveWriteBranchId(params.actor, params.input.branchId);
+      const branchRow = await tx.branch.findUnique({ where: { id: resolvedBranchId } });
+      if (!branchRow) {
+        throw new HttpError(404, 'Selected café branch does not exist.', 'BRANCH_NOT_FOUND');
+      }
+    } else if (params.input.branchId) {
+      const branchRow = await tx.branch.findUnique({ where: { id: params.input.branchId } });
+      if (!branchRow) {
+        throw new HttpError(404, 'Selected café branch does not exist.', 'BRANCH_NOT_FOUND');
+      }
+      resolvedBranchId = branchRow.id;
+    }
+
     const existingStaff = await tx.staffMember.findUnique({
       where: { email: params.input.email },
     });
@@ -758,6 +833,7 @@ export async function inviteStaffMember(params: {
         department: params.input.department || null,
         notes: params.input.notes || null,
         roleId: targetRole.id,
+        branchId: resolvedBranchId,
         customOverridesJson: params.input.customOverrides as unknown as object,
         tokenHash,
         status: InvitationStatus.PENDING,
@@ -766,6 +842,7 @@ export async function inviteStaffMember(params: {
       },
       include: {
         role: true,
+        branch: { select: { id: true, slug: true, name: true } },
         invitedBy: { select: { email: true } },
       },
     });
@@ -813,6 +890,9 @@ export async function inviteStaffMember(params: {
       roleId: created.roleId,
       roleSlug: created.role.slug,
       roleName: created.role.name,
+      branchId: created.branchId ?? null,
+      branchSlug: created.branch?.slug ?? null,
+      branchName: created.branch?.name ?? null,
       customOverrides: params.input.customOverrides,
       status: created.status,
       expiresAt: created.expiresAt.toISOString(),
@@ -843,6 +923,7 @@ export async function resendStaffInvitation(params: {
     if (!existing) {
       throw new HttpError(404, 'Invitation not found.', 'INVITATION_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, existing.branchId, 'invitation');
     if (existing.status === InvitationStatus.ACCEPTED) {
       throw new HttpError(400, 'This invitation has already been accepted.', 'ALREADY_ACCEPTED');
     }
@@ -858,7 +939,11 @@ export async function resendStaffInvitation(params: {
         status: InvitationStatus.PENDING,
         expiresAt: newExpiry,
       },
-      include: { role: true, invitedBy: { select: { email: true } } },
+      include: {
+        role: true,
+        branch: { select: { id: true, slug: true, name: true } },
+        invitedBy: { select: { email: true } },
+      },
     });
 
     return { updated: inv, expiryHours: hours };
@@ -897,6 +982,9 @@ export async function resendStaffInvitation(params: {
       roleId: updated.roleId,
       roleSlug: updated.role.slug,
       roleName: updated.role.name,
+      branchId: updated.branchId ?? null,
+      branchSlug: updated.branch?.slug ?? null,
+      branchName: updated.branch?.name ?? null,
       customOverrides: Array.isArray(updated.customOverridesJson)
         ? (updated.customOverridesJson as unknown as StaffPermissionOverrideDto[])
         : [],
@@ -921,6 +1009,7 @@ export async function cancelStaffInvitation(params: {
     if (!inv) {
       throw new HttpError(404, 'Invitation not found.', 'INVITATION_NOT_FOUND');
     }
+    assertRecordBranchAccess(params.actor, inv.branchId, 'invitation');
     if (inv.status !== InvitationStatus.PENDING) {
       throw new HttpError(400, 'Only pending invitations can be cancelled.', 'INVITATION_NOT_PENDING');
     }
@@ -953,7 +1042,7 @@ export async function verifyInvitationToken(rawToken: string) {
   return runWithSystemRls(async (tx) => {
     const inv = await tx.staffInvitation.findUnique({
       where: { tokenHash },
-      include: { role: true },
+      include: { role: true, branch: { select: { name: true } } },
     });
     if (!inv) {
       throw new HttpError(404, 'Invitation link was not found.', 'INVITATION_NOT_FOUND');
@@ -989,6 +1078,7 @@ export async function verifyInvitationToken(rawToken: string) {
       phone: inv.phone,
       department: inv.department,
       roleName: inv.role.name,
+      branchName: inv.branch?.name ?? null,
       expiresAt: inv.expiresAt.toISOString(),
       hasExistingAccount: Boolean(existingUser?.passwordHash),
     };
@@ -1007,7 +1097,7 @@ export async function acceptStaffInvitation(params: {
   return runWithSystemRls(async (tx) => {
     const inv = await tx.staffInvitation.findUnique({
       where: { tokenHash },
-      include: { role: true },
+      include: { role: true, branch: { select: { name: true } } },
     });
 
     if (!inv) {
@@ -1077,6 +1167,7 @@ export async function acceptStaffInvitation(params: {
       where: { userId: user.id },
       update: {
         roleId: inv.roleId,
+        branchId: inv.branchId ?? null,
         fullName: params.fullName,
         email: inv.email,
         phone: params.phone || inv.phone || null,
@@ -1089,6 +1180,7 @@ export async function acceptStaffInvitation(params: {
       create: {
         userId: user.id,
         roleId: inv.roleId,
+        branchId: inv.branchId ?? null,
         fullName: params.fullName,
         email: inv.email,
         phone: params.phone || inv.phone || null,
@@ -1159,6 +1251,7 @@ export async function updateStaffMemberRecord(params: {
   staffId: string;
   input: {
     roleId?: string;
+    branchId?: string | null;
     department?: string | null;
     phone?: string | null;
     notes?: string | null;
@@ -1179,6 +1272,7 @@ export async function updateStaffMemberRecord(params: {
       where: { id: params.staffId },
       include: {
         role: true,
+        branch: { select: { id: true, slug: true, name: true } },
         overrides: { include: { permission: true } },
       },
     });
@@ -1197,6 +1291,20 @@ export async function updateStaffMemberRecord(params: {
         403,
         'You cannot modify your own role, status, or permission overrides.',
         'SELF_MODIFICATION_FORBIDDEN'
+      );
+    }
+
+    assertRecordBranchAccess(params.actor, target.branchId, 'staff member');
+
+    if (
+      !params.actor.staff?.isSuperAdmin &&
+      params.input.branchId !== undefined &&
+      params.input.branchId !== target.branchId
+    ) {
+      throw new HttpError(
+        403,
+        'Only Super Admin can reassign staff across branches.',
+        'BRANCH_REASSIGN_FORBIDDEN'
       );
     }
 
@@ -1244,10 +1352,31 @@ export async function updateStaffMemberRecord(params: {
       }
     }
 
+    let resolvedNextBranchId = target.branchId;
+    if (params.actor.staff?.isSuperAdmin && params.input.branchId !== undefined) {
+      if (params.input.branchId) {
+        const b = await tx.branch.findUnique({ where: { id: params.input.branchId } });
+        if (!b) {
+          throw new HttpError(404, 'Selected café branch not found.', 'BRANCH_NOT_FOUND');
+        }
+        resolvedNextBranchId = b.id;
+      } else {
+        if (!nextRole.isSuperAdmin) {
+          throw new HttpError(
+            400,
+            'Non-super-admin staff members must remain assigned to a branch.',
+            'BRANCH_REQUIRED'
+          );
+        }
+        resolvedNextBranchId = null;
+      }
+    }
+
     await tx.staffMember.update({
       where: { id: target.id },
       data: {
         roleId: nextRole.id,
+        branchId: resolvedNextBranchId,
         status: nextStatus,
         ...(params.input.department !== undefined ? { department: params.input.department } : {}),
         ...(params.input.phone !== undefined ? { phone: params.input.phone || null } : {}),
@@ -1297,6 +1426,7 @@ export async function updateStaffMemberRecord(params: {
       where: { id: target.id },
       include: {
         role: { include: { permissions: { include: { permission: true } } } },
+        branch: { select: { id: true, slug: true, name: true } },
         overrides: { include: { permission: true } },
       },
     });
@@ -1304,6 +1434,8 @@ export async function updateStaffMemberRecord(params: {
     await recordAuditLog({
       actorUserId: params.actor.id,
       actorEmail: params.actor.email,
+      branchId: updated.branchId,
+      branchName: updated.branch?.name ?? null,
       action:
         nextStatus !== target.status
           ? `STAFF_STATUS_${nextStatus}`
@@ -1314,6 +1446,7 @@ export async function updateStaffMemberRecord(params: {
         targetEmail: updated.email,
         roleSlug: updated.role.slug,
         status: updated.status,
+        branchId: updated.branchId,
       },
       ipAddress: params.ipAddress,
     });
@@ -1327,11 +1460,19 @@ export async function syncCatalogV2IfNeeded() {
   if (catalogV2Synced || getConfig().nodeEnv === 'test') return;
   try {
     await runWithSystemRls(async (tx) => {
-      const [foodCat, adminRole] = await Promise.all([
+      const [foodCat, cleaningCat, adminRole, branchCount] = await Promise.all([
         tx.inventoryCategory.findUnique({ where: { slug: 'food-beverages' } }),
+        tx.inventoryCategory.findUnique({ where: { slug: 'non-food' } }),
         tx.role.findUnique({ where: { slug: 'admin' } }),
+        tx.branch.count(),
       ]);
-      if (!foodCat || !adminRole) {
+      if (
+        !foodCat ||
+        !cleaningCat ||
+        cleaningCat.name !== 'Cleaning & Housekeeping' ||
+        !adminRole ||
+        branchCount < 2
+      ) {
         await ensureRbacCatalogSeeded(tx);
       }
     });

@@ -133,29 +133,42 @@ export const PRIMARY_CATEGORY_TREE: PrimaryCategorySeedNode[] = [
   },
   {
     slug: 'non-food',
-    name: 'Non-Food',
-    description: 'Cleaning liquids, guest hygiene essentials, serving tissues, takeaway boxes, and kitchen tools.',
+    name: 'Cleaning & Housekeeping',
+    description: 'Lizol, floor cleaners, cleaning liquids, garbage bags, dishwashing products, cleaning cloths, tissues, and hygiene supplies.',
     groupKind: 'NON_FOOD',
     displayOrder: 2,
     subcategories: [
-      { slug: 'cleaning-supplies', name: 'Cleaning Supplies', description: 'Lizol, floor cleaners, dishwashing liquids, and cleaning tissues.', displayOrder: 1 },
-      { slug: 'hygiene', name: 'Hygiene', description: 'Handwash, sanitizers, hairnets, and personal hygiene refills.', displayOrder: 2 },
-      { slug: 'packaging-disposables', name: 'Packaging & Disposables', description: 'Customer serving tissues, coffee cups, lids, and takeaway boxes.', displayOrder: 3 },
+      { slug: 'cleaning-supplies', name: 'Cleaning Supplies', description: 'Lizol, floor cleaners, dishwashing liquids, and cleaning cloths.', displayOrder: 1 },
+      { slug: 'hygiene', name: 'Hygiene', description: 'Handwash, sanitizers, tissues, hairnets, and personal hygiene refills.', displayOrder: 2 },
+      { slug: 'packaging-disposables', name: 'Packaging & Disposables', description: 'Customer serving tissues, coffee cups, lids, garbage bags, and takeaway boxes.', displayOrder: 3 },
       { slug: 'kitchen-supplies', name: 'Kitchen Supplies', description: 'Gloves, parchment sheets, foils, and prep station consumables.', displayOrder: 4 },
       { slug: 'maintenance', name: 'Maintenance', description: 'Descalers, filter cartridges, bulbs, and minor upkeep supplies.', displayOrder: 5 },
       { slug: 'operational-supplies', name: 'Operational Supplies', description: 'Billing paper rolls, order pads, markers, and service station items.', displayOrder: 6 },
-      { slug: 'other-non-food-products', name: 'Other Non-Food Products', description: 'General café non-edible supplies.', displayOrder: 7 },
+      { slug: 'other-non-food-products', name: 'Other Cleaning & Supplies', description: 'General café housekeeping and non-edible supplies.', displayOrder: 7 },
     ],
   },
 ];
 
-// Backward-compatible flat export aligned with Food & Beverages / Non-Food subcategories
+// Backward-compatible flat export aligned with Food & Beverages / Cleaning & Housekeeping
 export const DEFAULT_INVENTORY_CATEGORIES = PRIMARY_CATEGORY_TREE.map((cat) => ({
   slug: cat.slug,
   name: cat.name,
   description: cat.description,
   displayOrder: cat.displayOrder,
 }));
+
+export type InventorySearchMode = 'exact' | 'starts_with';
+
+/**
+ * Normalizes product names for exact case-insensitive whitespace-collapsed matching
+ * so "Milk" matches only "Milk" and NOT "Cow Milk" or "Milkshake".
+ */
+export function normalizeProductExactMatchKey(value: string | null | undefined): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
 
 export function normalizeMatchKey(value: string | null | undefined): string {
   return String(value ?? '')

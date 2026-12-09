@@ -61,6 +61,8 @@ function mockStaffWithPerms(token: string, perms: string[], isSuperAdmin = false
 
 const SAMPLE_SITAFAL = {
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  branchId: '00000000-0000-4000-8000-000000000101',
+  branch: { id: '00000000-0000-4000-8000-000000000101', slug: 'kukatpally', name: 'Ruchiloka Café — Kukatpally' },
   name: 'Sitafal Delight',
   sku: 'RLK-DES-001',
   barcode: null,
@@ -224,7 +226,7 @@ describe('Inventory Management, Manual Concurrency Control, Cost Redaction & Bul
     const app = createApp();
     mockStaffWithPerms('owner-token', ['inventory.view', 'inventory.create'], true);
 
-    prismaMock.client.inventoryProduct.findUnique.mockResolvedValueOnce(SAMPLE_SITAFAL);
+    prismaMock.client.inventoryProduct.findFirst.mockResolvedValueOnce(SAMPLE_SITAFAL);
     const res = await invokeApp(app, {
       method: 'POST',
       path: '/api/v1/admin/inventory/products',

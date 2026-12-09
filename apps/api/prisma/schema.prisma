@@ -457,20 +457,26 @@ model AdminSetting {
 }
 
 model AuditLog {
-  id          String   @id @default(uuid()) @db.Uuid
-  actorUserId String?  @map("actor_user_id") @db.Uuid
-  actorEmail  String?  @map("actor_email")
-  action      String
-  entityType  String   @map("entity_type")
-  entityId    String?  @map("entity_id")
-  metadataJson Json?   @map("metadata_json")
-  ipAddress   String?  @map("ip_address")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id           String   @id @default(uuid()) @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  actorEmail   String?  @map("actor_email")
+  branchId     String?  @map("branch_id") @db.Uuid
+  branchName   String?  @map("branch_name")
+  action       String
+  entityType   String   @map("entity_type")
+  entityId     String?  @map("entity_id")
+  metadataJson Json?    @map("metadata_json")
+  beforeJson   Json?    @map("before_json")
+  afterJson    Json?    @map("after_json")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  actorUser User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorUser User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  branch    Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
   @@index([entityType, entityId])
+  @@index([branchId, createdAt])
   @@map("audit_logs")
 }
 
@@ -497,6 +503,22 @@ model WebsiteReview {
   @@map("website_reviews")
 }
 
+model GalleryCategory {
+  id           String   @id @default(uuid()) @db.Uuid
+  slug         String   @unique
+  name         String
+  description  String?
+  displayOrder Int      @default(0) @map("display_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  photos GalleryPhotoCategory[]
+
+  @@index([isActive, displayOrder])
+  @@map("gallery_categories")
+}
+
 model GalleryPhoto {
   id                     String                @id @default(uuid()) @db.Uuid
   slug                   String                @unique
@@ -519,8 +541,23 @@ model GalleryPhoto {
   createdAt              DateTime              @default(now()) @map("created_at")
   updatedAt              DateTime              @updatedAt @map("updated_at")
 
+  categories GalleryPhotoCategory[]
+
   @@index([isPublished, categorySlug, displayOrder])
   @@map("gallery_photos")
+}
+
+model GalleryPhotoCategory {
+  photoId    String   @map("photo_id") @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  photo    GalleryPhoto    @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  category GalleryCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([photoId, categoryId])
+  @@index([categoryId])
+  @@map("gallery_photo_categories")
 }
 
 // ============================================================================
@@ -574,6 +611,7 @@ model StaffMember {
   id          String      @id @default(uuid()) @db.Uuid
   userId      String      @unique @map("user_id") @db.Uuid
   roleId      String      @map("role_id") @db.Uuid
+  branchId    String?     @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   fullName    String      @map("full_name")
   email       String      @unique
   phone       String?
@@ -587,9 +625,11 @@ model StaffMember {
 
   user      User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
   role      Role                      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  branch    Branch?                   @relation(fields: [branchId], references: [id], onDelete: Restrict)
   overrides StaffPermissionOverride[]
 
   @@index([status, roleId])
+  @@index([branchId, status])
   @@map("staff_members")
 }
 
@@ -614,6 +654,7 @@ model StaffInvitation {
   department          String?
   notes               String?
   roleId              String           @map("role_id") @db.Uuid
+  branchId            String?          @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   customOverridesJson Json?            @map("custom_overrides_json")
   tokenHash           String           @unique @map("token_hash")
   status              InvitationStatus @default(PENDING)
@@ -624,10 +665,12 @@ model StaffInvitation {
   createdAt           DateTime         @default(now()) @map("created_at")
   updatedAt           DateTime         @updatedAt @map("updated_at")
 
-  role      Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
-  invitedBy User @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: Cascade)
+  role      Role    @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  branch    Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  invitedBy User    @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: Cascade)
 
   @@index([email, status])
+  @@index([branchId, status])
   @@index([expiresAt])
   @@map("staff_invitations")
 }
@@ -638,6 +681,7 @@ model StaffInvitation {
 
 model InventoryCategory {
   id           String   @id @default(uuid()) @db.Uuid
+  branchId     String?  @map("branch_id") @db.Uuid
   slug         String   @unique
   name         String
   description  String?
@@ -649,12 +693,14 @@ model InventoryCategory {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
+  branch              Branch?             @relation(fields: [branchId], references: [id], onDelete: Cascade)
   parent              InventoryCategory?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
   subcategories       InventoryCategory[] @relation("CategoryHierarchy")
   products            InventoryProduct[]  @relation("ProductPrimaryCategory")
   subcategoryProducts InventoryProduct[]  @relation("ProductSubcategory")
 
   @@index([parentId, isActive, displayOrder])
+  @@index([branchId, isActive])
   @@map("inventory_categories")
 }
 
@@ -674,6 +720,7 @@ model InventoryUnit {
 
 model InventorySupplier {
   id            String   @id @default(uuid()) @db.Uuid
+  branchId      String   @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   name          String
   company       String
   contactPerson String?  @map("contact_person")
@@ -686,19 +733,21 @@ model InventorySupplier {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
+  branch    Branch              @relation(fields: [branchId], references: [id], onDelete: Restrict)
   products  InventoryProduct[]
   batches   InventoryBatch[]
   purchases InventoryPurchase[]
 
-  @@index([isActive, name])
+  @@index([branchId, isActive, name])
   @@map("inventory_suppliers")
 }
 
 model InventoryProduct {
   id                  String    @id @default(uuid()) @db.Uuid
+  branchId            String    @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   productNumber       Int       @unique @default(autoincrement()) @map("product_number")
   name                String
-  sku                 String    @unique
+  sku                 String
   barcode             String?
   description         String?
   imageUrl            String?   @map("image_url")
@@ -738,6 +787,7 @@ model InventoryProduct {
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
+  branch           Branch                       @relation(fields: [branchId], references: [id], onDelete: Restrict)
   category         InventoryCategory            @relation("ProductPrimaryCategory", fields: [categoryId], references: [id], onDelete: Restrict)
   subcategoryRef   InventoryCategory?           @relation("ProductSubcategory", fields: [subcategoryId], references: [id], onDelete: SetNull)
   unit             InventoryUnit                @relation(fields: [unitId], references: [id], onDelete: Restrict)
@@ -749,6 +799,8 @@ model InventoryProduct {
   receiptItems     InventoryPurchaseReceiptItem[]
   uploadRows       InventoryUploadRow[]
 
+  @@unique([branchId, sku])
+  @@index([branchId, isActive, name])
   @@index([isActive, categoryId, name])
   @@index([isActive, subcategoryId])
   @@index([barcode])
@@ -758,6 +810,7 @@ model InventoryProduct {
 
 model InventoryBatch {
   id                String    @id @default(uuid()) @db.Uuid
+  branchId          String    @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   productId         String    @map("product_id") @db.Uuid
   supplierId        String?   @map("supplier_id") @db.Uuid
   purchaseId        String?   @map("purchase_id") @db.Uuid
@@ -771,16 +824,18 @@ model InventoryBatch {
   unitCost          Decimal   @map("unit_cost") @db.Decimal(12, 2)
   createdAt         DateTime  @default(now()) @map("created_at")
 
+  branch   Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
   product  InventoryProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
   supplier InventorySupplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   purchase InventoryPurchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
 
-  @@index([productId, expiryDate])
+  @@index([branchId, productId, expiryDate])
   @@map("inventory_batches")
 }
 
 model InventoryPurchase {
   id             String         @id @default(uuid()) @db.Uuid
+  branchId       String         @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   purchaseNumber String         @unique @map("purchase_number")
   purchaseTitle  String?        @map("purchase_title")
   supplierId     String?        @map("supplier_id") @db.Uuid
@@ -802,6 +857,7 @@ model InventoryPurchase {
   createdAt            DateTime       @default(now()) @map("created_at")
   updatedAt            DateTime       @updatedAt @map("updated_at")
 
+  branch            Branch                     @relation(fields: [branchId], references: [id], onDelete: Restrict)
   supplier          InventorySupplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   createdBy         User                       @relation("CreatedPurchaseByUser", fields: [createdById], references: [id], onDelete: Restrict)
   confirmedBy       User?                      @relation("ConfirmedPurchaseByUser", fields: [confirmedById], references: [id], onDelete: SetNull)
@@ -815,6 +871,7 @@ model InventoryPurchase {
   batches           InventoryBatch[]
   movements         InventoryStockMovement[]
 
+  @@index([branchId, status, purchaseDate])
   @@index([status, purchaseDate])
   @@index([supplierId])
   @@map("inventory_purchases")
@@ -897,6 +954,7 @@ model InventoryAdjustmentReason {
 
 model InventoryUpload {
   id                  String           @id @default(uuid()) @db.Uuid
+  branchId            String           @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   uploadCode          String           @unique @map("upload_code")
   fileName            String           @map("file_name")
   fileHash            String           @map("file_hash")
@@ -917,11 +975,13 @@ model InventoryUpload {
   createdAt           DateTime         @default(now()) @map("created_at")
   updatedAt           DateTime         @updatedAt @map("updated_at")
 
+  branch     Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
   uploadedBy User                    @relation("UploadedByUser", fields: [uploadedById], references: [id], onDelete: Restrict)
   approvedBy User?                   @relation("ApprovedByUser", fields: [approvedById], references: [id], onDelete: SetNull)
   rows       InventoryUploadRow[]
   movements  InventoryStockMovement[]
 
+  @@index([branchId, status, createdAt])
   @@index([status, createdAt])
   @@index([fileHash])
   @@map("inventory_uploads")
@@ -956,6 +1016,7 @@ model InventoryUploadRow {
 
 model InventoryStockMovement {
   id                    String            @id @default(uuid()) @db.Uuid
+  branchId              String            @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   productId             String            @map("product_id") @db.Uuid
   productNameSnapshot   String?           @map("product_name_snapshot")
   companyNameSnapshot   String?           @map("company_name_snapshot")
@@ -973,11 +1034,13 @@ model InventoryStockMovement {
   employeeEmail    String            @map("employee_email")
   createdAt        DateTime          @default(now()) @map("created_at")
 
+  branch   Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
   product  InventoryProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
   upload   InventoryUpload?   @relation(fields: [uploadId], references: [id], onDelete: SetNull)
   purchase InventoryPurchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
   employee User               @relation("MovementEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
 
+  @@index([branchId, createdAt])
   @@index([productId, createdAt])
   @@index([movementType, createdAt])
   @@index([createdAt])
@@ -986,6 +1049,7 @@ model InventoryStockMovement {
 
 model InventoryAlert {
   id              String         @id @default(uuid()) @db.Uuid
+  branchId        String         @default("00000000-0000-4000-8000-000000000101") @map("branch_id") @db.Uuid
   productId       String         @map("product_id") @db.Uuid
   alertType       StockAlertType @map("alert_type")
   thresholdValue  Decimal?       @map("threshold_value") @db.Decimal(12, 3)
@@ -999,9 +1063,11 @@ model InventoryAlert {
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
 
+  branch     Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
   product    InventoryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
   reviewedBy User?            @relation("AlertReviewedByUser", fields: [reviewedById], references: [id], onDelete: SetNull)
 
+  @@index([branchId, status, createdAt])
   @@index([status, alertType, createdAt])
   @@index([productId, status])
   @@map("inventory_alerts")
@@ -1123,4 +1189,187 @@ model CmsMediaAsset {
 
   @@index([category, createdAt])
   @@map("cms_media_assets")
+}
+
+
+// ============================================================================
+// MULTI-BRANCH ARCHITECTURE & WORKSHOPS PLATFORM
+// ============================================================================
+
+enum WorkshopStatus {
+  DRAFT
+  PUBLISHED
+  REGISTRATION_CLOSED
+  COMPLETED
+  CANCELLED
+}
+
+enum WorkshopRegistrationSource {
+  GOOGLE_FORM_WEBHOOK
+  CSV_IMPORT
+  MANUAL
+}
+
+enum WorkshopReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WorkshopPassStatus {
+  ACTIVE
+  REVOKED
+  USED
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model Branch {
+  id            String   @id @default(uuid()) @db.Uuid
+  slug          String   @unique
+  name          String
+  shortName     String   @map("short_name")
+  locationLabel String   @map("location_label")
+  address       String
+  phone         String?
+  email         String?
+  isActive      Boolean  @default(true) @map("is_active")
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  staffMembers          StaffMember[]
+  staffInvitations      StaffInvitation[]
+  inventoryCategories   InventoryCategory[]
+  inventorySuppliers    InventorySupplier[]
+  inventoryProducts     InventoryProduct[]
+  inventoryBatches      InventoryBatch[]
+  inventoryPurchases    InventoryPurchase[]
+  inventoryUploads      InventoryUpload[]
+  inventoryMovements    InventoryStockMovement[]
+  inventoryAlerts       InventoryAlert[]
+  workshops             Workshop[]
+  workshopRegistrations WorkshopRegistration[]
+  auditLogs             AuditLog[]
+
+  @@index([isActive, isDefault])
+  @@map("branches")
+}
+
+model Workshop {
+  id                   String         @id @default(uuid()) @db.Uuid
+  slug                 String         @unique
+  title                String
+  branchId             String?        @map("branch_id") @db.Uuid
+  shortDescription     String         @map("short_description")
+  fullDescription      String         @map("full_description")
+  bannerImageUrl       String?        @map("banner_image_url")
+  workshopDate         String         @map("workshop_date")
+  startTime            String         @map("start_time")
+  endTime              String         @map("end_time")
+  venue                String
+  feeInr               Decimal        @default(0) @map("fee_inr") @db.Decimal(10, 2)
+  capacity             Int            @default(25)
+  reservePendingSeats  Boolean        @default(false) @map("reserve_pending_seats")
+  registrationDeadline DateTime?      @map("registration_deadline")
+  termsAndConditions   String?        @map("terms_and_conditions")
+  googleFormUrl        String?        @map("google_form_url")
+  googleSheetId        String?        @map("google_sheet_id")
+  isFeatured           Boolean        @default(false) @map("is_featured")
+  status               WorkshopStatus @default(DRAFT)
+  createdById          String?        @map("created_by_id") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  branch        Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  registrations WorkshopRegistration[]
+  passes        WorkshopPass[]
+
+  @@index([status, workshopDate])
+  @@index([branchId, status])
+  @@map("workshops")
+}
+
+model WorkshopRegistration {
+  id                     String                     @id @default(uuid()) @db.Uuid
+  workshopId             String                     @map("workshop_id") @db.Uuid
+  branchId               String?                    @map("branch_id") @db.Uuid
+  customerName           String                     @map("customer_name")
+  customerEmail          String                     @map("customer_email")
+  customerPhone          String                     @map("customer_phone")
+  googleFormResponseId   String?                    @map("google_form_response_id")
+  source                 WorkshopRegistrationSource @default(MANUAL)
+  submittedAt            DateTime                   @default(now()) @map("submitted_at")
+  paymentMethod          String?                    @map("payment_method")
+  paymentReference       String?                    @map("payment_reference")
+  paymentProofStorageKey String?                    @map("payment_proof_storage_key")
+  paymentProofUrl        String?                    @map("payment_proof_url")
+  paymentProofMime       String?                    @map("payment_proof_mime")
+  reviewStatus           WorkshopReviewStatus       @default(PENDING) @map("review_status")
+  reviewedById           String?                    @map("reviewed_by_id") @db.Uuid
+  reviewedByName         String?                    @map("reviewed_by_name")
+  reviewedAt             DateTime?                  @map("reviewed_at")
+  rejectionReason        String?                    @map("rejection_reason")
+  notes                  String?
+  rawPayloadJson         Json?                      @map("raw_payload_json")
+  createdAt              DateTime                   @default(now()) @map("created_at")
+  updatedAt              DateTime                   @updatedAt @map("updated_at")
+
+  workshop Workshop      @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  branch   Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  pass     WorkshopPass?
+
+  @@unique([workshopId, googleFormResponseId])
+  @@index([workshopId, reviewStatus, createdAt])
+  @@index([branchId, reviewStatus])
+  @@map("workshop_registrations")
+}
+
+model WorkshopPass {
+  id                String                     @id @default(uuid()) @db.Uuid
+  registrationId    String                     @unique @map("registration_id") @db.Uuid
+  workshopId        String                     @map("workshop_id") @db.Uuid
+  branchId          String?                    @map("branch_id") @db.Uuid
+  passCode          String                     @unique @map("pass_code")
+  verificationToken String                     @unique @map("verification_token")
+  status            WorkshopPassStatus         @default(ACTIVE)
+  revokedReason     String?                    @map("revoked_reason")
+  revokedAt         DateTime?                  @map("revoked_at")
+  issuedById        String?                    @map("issued_by_id") @db.Uuid
+  issuedAt          DateTime                   @default(now()) @map("issued_at")
+  emailStatus       NotificationDeliveryStatus @default(PENDING) @map("email_status")
+  emailSentAt       DateTime?                  @map("email_sent_at")
+  emailError        String?                    @map("email_error")
+  whatsappStatus    NotificationDeliveryStatus @default(PENDING) @map("whatsapp_status")
+  whatsappSentAt    DateTime?                  @map("whatsapp_sent_at")
+  whatsappError     String?                    @map("whatsapp_error")
+
+  registration     WorkshopRegistration      @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  workshop         Workshop                  @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  notificationLogs WorkshopNotificationLog[]
+
+  @@index([workshopId, status])
+  @@map("workshop_passes")
+}
+
+model WorkshopNotificationLog {
+  id                String                     @id @default(uuid()) @db.Uuid
+  passId            String                     @map("pass_id") @db.Uuid
+  channel           String
+  recipient         String
+  status            NotificationDeliveryStatus
+  provider          String
+  providerMessageId String?                    @map("provider_message_id")
+  errorMessage      String?                    @map("error_message")
+  createdAt         DateTime                   @default(now()) @map("created_at")
+
+  pass WorkshopPass @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@index([passId, createdAt])
+  @@map("workshop_notification_logs")
 }

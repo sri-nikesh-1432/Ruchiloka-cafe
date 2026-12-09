@@ -78,7 +78,7 @@ const REPORT_CATALOG = [
 ] as const;
 
 export default function InventoryReportsPage() {
-  const { user, pushToast } = useApp();
+  const { user, pushToast, effectiveBranchId } = useApp();
   const canViewCosts = canUser(user, 'inventory.cost.view');
   const canExport = canUser(user, 'inventory.reports.view');
 
@@ -103,6 +103,7 @@ export default function InventoryReportsPage() {
     try {
       const data = await api.inventory.getReport({
         type: selectedType,
+        branchId: effectiveBranchId,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
       });
@@ -112,7 +113,7 @@ export default function InventoryReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedType, fromDate, toDate, pushToast]);
+  }, [effectiveBranchId, selectedType, fromDate, toDate, pushToast]);
 
   useEffect(() => {
     void loadReport();
@@ -124,6 +125,7 @@ export default function InventoryReportsPage() {
       const url = api.inventory.getReportExportUrl({
         type: selectedType,
         format,
+        branchId: effectiveBranchId,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
       });
